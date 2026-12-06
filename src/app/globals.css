@@ -6,5 +6,8 @@ body {
   margin: 0;
   background-color: #f4faf7;
   color: #0f382b;
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
 }
