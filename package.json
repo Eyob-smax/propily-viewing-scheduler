@@ -16,7 +16,7 @@
     "test:integration": "vitest run tests/integration",
     "db:migrate": "tsx db/migrate.ts",
     "db:seed": "tsx db/seed.ts",
-    "prepare": "husky"
+    "prepare": "husky || true"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

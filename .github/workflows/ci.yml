@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck
+
+  backend-adversarial-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: viewing_scheduler
+        ports:
+          - 5436:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d viewing_scheduler"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgres://app_user:app_password@127.0.0.1:5436/viewing_scheduler
+      ADMIN_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5436/viewing_scheduler
+      AUTH_SECRET: ci-test-session-secret-at-least-32-characters
+      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run db:migrate
+      - run: npm run db:seed
+      - run: npm test
+
+  docker-compose-smoke:
+    runs-on: ubuntu-latest
+    needs: [quality, backend-adversarial-tests]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start stack with Docker Compose
+        run: docker compose up -d --build --wait
+      - name: Verify health and demo-accounts endpoints
+        run: |
+          curl -fsS http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'
+          DEMO_JSON=$(curl -fsS http://127.0.0.1:3000/api/auth/demo-accounts)
+          echo "$DEMO_JSON" | grep -q 'kensington-co'
+          echo "$DEMO_JSON" | grep -q 'camden-estates'
+      - name: Tear down stack
+        if: always()
+        run: docker compose down -v

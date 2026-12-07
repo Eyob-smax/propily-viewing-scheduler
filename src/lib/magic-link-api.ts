@@ -49,7 +49,11 @@ export function serializeMagicInspection(row: MagicInspectRow) {
 }
 
 export function mapMagicLinkPgError(error: unknown): NextResponse | null {
-  if (isPgErrorCode(error, '23P01')) {
+  if (
+    isPgErrorCode(error, '23P01') ||
+    isPgErrorCode(error, '40P01') ||
+    isPgErrorCode(error, '40001')
+  ) {
     return jsonError(
       409,
       'SLOT_CONFLICT',

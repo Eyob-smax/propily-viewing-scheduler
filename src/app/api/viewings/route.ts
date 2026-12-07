@@ -234,6 +234,14 @@ export async function POST(request: Request) {
         })),
       });
 
+      const lockKeys = [`property:${body.propertyId}`, `agent:${targetAgentId}`].sort();
+      await client.query(
+        `SELECT
+           pg_advisory_xact_lock(('x' || substr(md5($1), 1, 16))::bit(64)::bigint),
+           pg_advisory_xact_lock(('x' || substr(md5($2), 1, 16))::bit(64)::bigint)`,
+        lockKeys,
+      );
+
       const insertRes = await client.query<{ id: string }>(
         `INSERT INTO viewings (
            agency_id, property_id, agent_id,
@@ -291,7 +299,7 @@ export async function POST(request: Request) {
       201,
     );
   } catch (err) {
-    if (isPgErrorCode(err, '23P01')) {
+    if (isPgErrorCode(err, '23P01') || isPgErrorCode(err, '40P01') || isPgErrorCode(err, '40001')) {
       return jsonError(
         409,
         'SLOT_CONFLICT',

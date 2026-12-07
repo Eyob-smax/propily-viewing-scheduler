@@ -165,6 +165,14 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         });
       }
 
+      const lockKeys = [`property:${existing.propertyId}`, `agent:${targetAgentId}`].sort();
+      await client.query(
+        `SELECT
+           pg_advisory_xact_lock(('x' || substr(md5($1), 1, 16))::bit(64)::bigint),
+           pg_advisory_xact_lock(('x' || substr(md5($2), 1, 16))::bit(64)::bigint)`,
+        lockKeys,
+      );
+
       await client.query(
         `UPDATE viewings
          SET agent_id = $1, starts_at = $2, ends_at = $3, status = $4, notes = $5
@@ -192,7 +200,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     return jsonOk({ viewing: updated.viewing, travelWarning: updated.travelWarning });
   } catch (err) {
-    if (isPgErrorCode(err, '23P01')) {
+    if (isPgErrorCode(err, '23P01') || isPgErrorCode(err, '40P01') || isPgErrorCode(err, '40001')) {
       return jsonError(
         409,
         'SLOT_CONFLICT',
