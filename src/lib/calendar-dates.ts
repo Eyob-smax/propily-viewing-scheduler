@@ -1,0 +1,181 @@
+import { DateTime } from 'luxon';
+
+export const CALENDAR_START_HOUR = 8;
+export const CALENDAR_END_HOUR = 19;
+
+export interface WeekDayInfo {
+  date: string;
+  weekdayShort: string;
+  weekdayLong: string;
+  dayNumber: string;
+  monthShort: string;
+  isToday: boolean;
+  dstTransition: 'spring_forward' | 'fall_back' | null;
+}
+
+export interface PositionedLaneItem<T> {
+  item: T;
+  lane: number;
+  totalLanes: number;
+}
+
+function buildBookableTimeOptions(): string[] {
+  const options: string[] = [];
+  for (let hour = 8; hour <= 18; hour += 1) {
+    for (const minute of [0, 15, 30, 45]) {
+      if (hour === 8 && minute < 30) continue;
+      if (hour === 18 && minute > 0) continue;
+      options.push(`${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
+    }
+  }
+  return options;
+}
+
+export const BOOKABLE_TIME_OPTIONS: readonly string[] = buildBookableTimeOptions();
+
+export function todayLondonDate(zone = 'Europe/London'): string {
+  return DateTime.now().setZone(zone).toFormat('yyyy-LL-dd');
+}
+
+export function shiftLocalDate(localDate: string, days: number, zone = 'Europe/London'): string {
+  const dt = DateTime.fromISO(localDate, { zone }).startOf('day').plus({ days });
+  return dt.toFormat('yyyy-LL-dd');
+}
+
+function detectDayDstTransition(dt: DateTime): 'spring_forward' | 'fall_back' | null {
+  const dayStart = dt.startOf('day');
+  const nextStart = dayStart.plus({ days: 1 });
+  const hours = nextStart.diff(dayStart, 'hours').hours;
+  if (hours < 24) return 'spring_forward';
+  if (hours > 24) return 'fall_back';
+  return null;
+}
+
+export function getWeekDays(anchorDate: string, zone = 'Europe/London'): WeekDayInfo[] {
+  const anchor = DateTime.fromISO(anchorDate, { zone }).setLocale('en-GB');
+  const monday = anchor.startOf('week');
+  const today = todayLondonDate(zone);
+
+  const days: WeekDayInfo[] = [];
+  for (let i = 0; i < 7; i += 1) {
+    const day = monday.plus({ days: i }).setLocale('en-GB');
+    const isoDate = day.toFormat('yyyy-LL-dd');
+    days.push({
+      date: isoDate,
+      weekdayShort: day.toFormat('ccc'),
+      weekdayLong: day.toFormat('cccc'),
+      dayNumber: day.toFormat('d'),
+      monthShort: day.toFormat('LLL'),
+      isToday: isoDate === today,
+      dstTransition: detectDayDstTransition(day),
+    });
+  }
+  return days;
+}
+
+export function getWeekUtcRange(
+  anchorDate: string,
+  zone = 'Europe/London',
+): { fromIso: string; toIso: string; mondayDate: string; sundayDate: string } {
+  const anchor = DateTime.fromISO(anchorDate, { zone });
+  const monday = anchor.startOf('week').startOf('day');
+  const nextMonday = monday.plus({ days: 7 });
+  const sunday = monday.plus({ days: 6 });
+
+  return {
+    fromIso: monday.toUTC().toISO()!,
+    toIso: nextMonday.toUTC().toISO()!,
+    mondayDate: monday.toFormat('yyyy-LL-dd'),
+    sundayDate: sunday.toFormat('yyyy-LL-dd'),
+  };
+}
+
+export function formatHumanDate(localDate: string, zone = 'Europe/London'): string {
+  const dt = DateTime.fromISO(localDate, { zone }).setLocale('en-GB');
+  if (!dt.isValid) return localDate;
+  return dt.toFormat('ccc d LLL yyyy');
+}
+
+export function formatAuditTimestamp(isoUtc: string, zone = 'Europe/London'): string {
+  const dt = DateTime.fromISO(isoUtc, { zone: 'utc' }).setZone(zone).setLocale('en-GB');
+  if (!dt.isValid) return isoUtc;
+  const tzLabel = dt.offsetNameShort || (dt.isInDST ? 'BST' : 'GMT');
+  return `${dt.toFormat('d LLL yyyy, HH:mm')} ${tzLabel}`;
+}
+
+export function timeStringToMinutes(hhmm: string): number {
+  const [hStr, mStr] = hhmm.split(':');
+  return Number(hStr ?? 0) * 60 + Number(mStr ?? 0);
+}
+
+/**
+ * Assigns non-overlapping horizontal column lanes for concurrent events on the same day.
+ */
+export function computeOverlappingLanes<T extends { id: string; startsAt: string; endsAt: string }>(
+  items: T[],
+): PositionedLaneItem<T>[] {
+  if (items.length === 0) return [];
+
+  const sorted = [...items].sort((a, b) => {
+    const startDiff = new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime();
+    if (startDiff !== 0) return startDiff;
+    return new Date(a.endsAt).getTime() - new Date(b.endsAt).getTime();
+  });
+
+  // Group into connected overlap clusters so non-overlapping groups stay full-width
+  const clusters: T[][] = [];
+  let currentCluster: T[] = [];
+  let clusterMaxEnd = -Infinity;
+
+  for (const item of sorted) {
+    const startMs = new Date(item.startsAt).getTime();
+    const endMs = new Date(item.endsAt).getTime();
+    if (currentCluster.length === 0 || startMs < clusterMaxEnd) {
+      currentCluster.push(item);
+      clusterMaxEnd = Math.max(clusterMaxEnd, endMs);
+    } else {
+      clusters.push(currentCluster);
+      currentCluster = [item];
+      clusterMaxEnd = endMs;
+    }
+  }
+  if (currentCluster.length > 0) {
+    clusters.push(currentCluster);
+  }
+
+  const output: PositionedLaneItem<T>[] = [];
+  for (const cluster of clusters) {
+    const laneEnds: number[] = [];
+    const assigned: Array<{ item: T; lane: number }> = [];
+
+    for (const item of cluster) {
+      const startMs = new Date(item.startsAt).getTime();
+      const endMs = new Date(item.endsAt).getTime();
+
+      let placedLane = -1;
+      for (let i = 0; i < laneEnds.length; i += 1) {
+        if ((laneEnds[i] ?? 0) <= startMs) {
+          placedLane = i;
+          laneEnds[i] = endMs;
+          break;
+        }
+      }
+      if (placedLane === -1) {
+        placedLane = laneEnds.length;
+        laneEnds.push(endMs);
+      }
+      assigned.push({ item, lane: placedLane });
+    }
+
+    const totalLanes = Math.max(1, laneEnds.length);
+    for (const entry of assigned) {
+      output.push({
+        item: entry.item,
+        lane: entry.lane,
+        totalLanes,
+      });
+    }
+  }
+
+  return output;
+}
