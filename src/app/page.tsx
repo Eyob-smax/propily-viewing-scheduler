@@ -1,8 +1,13 @@
-export default function HomePage() {
-  return (
-    <main style={{ padding: '2rem', fontFamily: 'system-ui, sans-serif' }}>
-      <h1>Propily Viewing Scheduler</h1>
-      <p>Backend services are running. UI coming in Phase 2.</p>
-    </main>
-  );
+import { redirect } from 'next/navigation';
+import { SchedulerApp } from '@/components/SchedulerApp';
+import { getSessionFromRequest } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
+
+export default async function HomePage() {
+  const session = await getSessionFromRequest();
+  if (!session) {
+    redirect('/login');
+  }
+  return <SchedulerApp initialUser={session} />;
 }
