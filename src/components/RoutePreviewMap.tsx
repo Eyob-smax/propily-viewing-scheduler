@@ -30,35 +30,36 @@ function buildMarkerElement(spec: StopMarkerSpec): HTMLElement {
 
   const pill = document.createElement('div');
   pill.textContent = spec.badge;
-  pill.style.padding = '2px 7px';
+  pill.style.padding = '3px 9px';
   pill.style.borderRadius = '9999px';
   pill.style.fontSize = '10px';
   pill.style.fontWeight = '700';
   pill.style.whiteSpace = 'nowrap';
-  pill.style.boxShadow = '0 2px 6px rgba(15, 56, 43, 0.2)';
-  pill.style.marginBottom = '3px';
+  pill.style.boxShadow = '0 3px 10px rgba(16, 63, 53, 0.22)';
+  pill.style.marginBottom = '4px';
 
   const dot = document.createElement('div');
-  dot.style.width = spec.kind === 'target' ? '14px' : '11px';
-  dot.style.height = spec.kind === 'target' ? '14px' : '11px';
+  dot.style.width = spec.kind === 'target' ? '15px' : '11px';
+  dot.style.height = spec.kind === 'target' ? '15px' : '11px';
   dot.style.borderRadius = '9999px';
   dot.style.border = '2.5px solid #ffffff';
   dot.style.boxShadow = '0 1px 4px rgba(0, 0, 0, 0.35)';
 
   if (spec.kind === 'target') {
-    pill.style.background = '#0F382B';
-    pill.style.color = '#1ED788';
-    dot.style.background = '#1ED788';
+    pill.style.background = '#103F35';
+    pill.style.color = '#9BE9CA';
+    pill.style.border = '1.5px solid #16C784';
+    dot.style.background = '#16C784';
   } else if (spec.kind === 'prev') {
     pill.style.background = '#ffffff';
-    pill.style.color = '#0F382B';
-    pill.style.border = '1px solid #DCEAE3';
-    dot.style.background = '#475569';
+    pill.style.color = '#103F35';
+    pill.style.border = '1px solid #D6EDE3';
+    dot.style.background = '#4A625B';
   } else {
     pill.style.background = '#ffffff';
-    pill.style.color = '#0F382B';
-    pill.style.border = '1px solid #DCEAE3';
-    dot.style.background = '#0D9B5E';
+    pill.style.color = '#103F35';
+    pill.style.border = '1px solid #D6EDE3';
+    dot.style.background = '#0EA56B';
   }
 
   wrap.appendChild(pill);
@@ -111,7 +112,7 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
         container,
         style: POSITRON_STYLE_URL,
         center: initialCenterRef.current,
-        zoom: 12.2,
+        zoom: 12.4,
         minZoom: 9,
         maxZoom: 16,
         dragRotate: false,
@@ -128,11 +129,10 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
     map.addControl(
       new maplibregl.AttributionControl({
         compact: true,
-        customAttribution: 'Map © OpenFreeMap / OpenStreetMap',
+        customAttribution: '© OpenFreeMap / OSM',
       }),
       'bottom-right',
     );
-
     map.on('error', () => {
       // Keep graceful UI even if external tile server is offline
     });
@@ -152,7 +152,7 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
           type: 'line',
           source: ROUTE_SOURCE_ID,
           paint: {
-            'line-color': '#0F382B',
+            'line-color': '#103F35',
             'line-width': 3,
             'line-dasharray': [2, 2],
             'line-opacity': 0.85,
@@ -164,9 +164,7 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
     });
 
     return () => {
-      for (const marker of markersRef.current) {
-        marker.remove();
-      }
+      for (const marker of markersRef.current) marker.remove();
       markersRef.current = [];
       mapRef.current = null;
       setMapLoaded(false);
@@ -178,9 +176,7 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
     const map = mapRef.current;
     if (!map || !mapLoaded) return;
 
-    for (const marker of markersRef.current) {
-      marker.remove();
-    }
+    for (const marker of markersRef.current) marker.remove();
     markersRef.current = [];
 
     const specs = getOrderedStops(suggestion);
@@ -199,10 +195,7 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
     const lineFeature: Feature<LineString> = {
       type: 'Feature',
       properties: {},
-      geometry: {
-        type: 'LineString',
-        coordinates: coords,
-      },
+      geometry: { type: 'LineString', coordinates: coords },
     };
 
     const source = map.getSource(ROUTE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
@@ -211,24 +204,22 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
     }
 
     if (coords.length === 1 && coords[0]) {
-      map.easeTo({ center: coords[0], zoom: 13.5, duration: 400 });
+      map.easeTo({ center: coords[0], zoom: 13.6, duration: 400 });
     } else if (coords.length > 1) {
       const bounds = new maplibregl.LngLatBounds();
-      for (const c of coords) {
-        bounds.extend(c);
-      }
-      map.fitBounds(bounds, { padding: 54, maxZoom: 13.8, duration: 450 });
+      for (const c of coords) bounds.extend(c);
+      map.fitBounds(bounds, { padding: 60, maxZoom: 13.8, duration: 450 });
     }
   }, [mapLoaded, suggestion]);
 
   if (webglFailed) {
     return (
-      <div className="h-52 rounded-xl border border-[#DCEAE3] bg-[#F4FAF7] p-4 flex flex-col justify-center items-center text-center gap-2">
-        <Navigation className="w-5 h-5 text-[#0D9B5E]" />
-        <p className="text-xs font-semibold text-[#0F382B]">
-          Route Preview ({suggestion.agentName})
+      <div className="h-64 lg:h-full rounded-2xl border border-[#D6EDE3] bg-[#EFFAF4] p-5 flex flex-col justify-center items-center text-center gap-2">
+        <Navigation className="w-5 h-5 text-[#0EA56B]" />
+        <p className="text-xs font-semibold text-[#103F35]">
+          Route Preview · {suggestion.agentName}
         </p>
-        <p className="text-[11px] text-[#0F382B]/70">
+        <p className="text-[11px] text-[#4A625B]">
           {suggestion.prevStop
             ? `${suggestion.prevStop.propertyTitle} (${suggestion.travelBeforeMinutes}m) → `
             : ''}
@@ -242,10 +233,11 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
   }
 
   return (
-    <div className="relative h-56 sm:h-64 w-full rounded-xl overflow-hidden border border-[#DCEAE3] bg-[#F4FAF7]">
+    <div className="relative h-64 lg:h-full lg:min-h-[360px] w-full rounded-2xl overflow-hidden border border-[#D6EDE3] bg-[#EFFAF4]">
       <div ref={containerRef} className="w-full h-full" />
-      <div className="pointer-events-none absolute top-2.5 left-2.5 rounded-lg bg-white/90 backdrop-blur-xs border border-[#DCEAE3] px-2.5 py-1 text-[11px] font-semibold text-[#0F382B] shadow-xs">
-        {suggestion.agentName} · Travel Route
+      <div className="pointer-events-none absolute top-3 left-3 rounded-xl bg-white/90 backdrop-blur-md border border-[#D6EDE3] px-3 py-1.5 text-[11px] font-semibold text-[#103F35] shadow-xs flex items-center gap-1.5">
+        <Navigation className="w-3 h-3 text-[#0EA56B]" />
+        {suggestion.agentName} · {suggestion.localStartTime} {suggestion.offsetName}
       </div>
     </div>
   );
