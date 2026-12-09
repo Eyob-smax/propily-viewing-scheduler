@@ -4,9 +4,16 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibregl from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
 import { MapPin } from 'lucide-react';
+import { MapModeToggle } from '@/components/MapModeToggle';
 import type { PropertyDto } from '@/lib/client-api';
+import {
+  applyHybridMapMode,
+  POSITRON_STYLE_URL,
+  setupHybridSatelliteLayers,
+  type HybridMapState,
+  type MapVisualMode,
+} from '@/lib/map-layers';
 
-const POSITRON_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 const DEFAULT_LONDON_CENTER: [number, number] = [-0.145, 51.515];
 
 interface PortfolioMapProps {
@@ -22,10 +29,12 @@ export function PortfolioMap({
 }: PortfolioMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const hybridStateRef = useRef<HybridMapState | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const onSelectRef = useRef(onSelectProperty);
   onSelectRef.current = onSelectProperty;
 
+  const [mapMode, setMapMode] = useState<MapVisualMode>('map');
   const [mapLoaded, setMapLoaded] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
 
@@ -41,7 +50,7 @@ export function PortfolioMap({
         center: DEFAULT_LONDON_CENTER,
         zoom: 11.8,
         minZoom: 9,
-        maxZoom: 16.5,
+        maxZoom: 18,
         dragRotate: false,
         pitchWithRotate: false,
         attributionControl: false,
@@ -64,6 +73,7 @@ export function PortfolioMap({
     });
 
     map.once('load', () => {
+      hybridStateRef.current = setupHybridSatelliteLayers(map);
       mapRef.current = map;
       setMapLoaded(true);
     });
@@ -71,11 +81,19 @@ export function PortfolioMap({
     return () => {
       for (const m of markersRef.current) m.remove();
       markersRef.current = [];
+      hybridStateRef.current = null;
       mapRef.current = null;
       setMapLoaded(false);
       map.remove();
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const hybridState = hybridStateRef.current;
+    if (!map || !hybridState || !mapLoaded) return;
+    applyHybridMapMode(map, hybridState, mapMode);
+  }, [mapLoaded, mapMode]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -107,8 +125,8 @@ export function PortfolioMap({
       pill.style.marginBottom = '4px';
       pill.style.transition = 'transform 150ms ease';
       pill.style.boxShadow = isSelected
-        ? '0 6px 18px rgba(16, 63, 53, 0.35)'
-        : '0 2px 8px rgba(16, 63, 53, 0.18)';
+        ? '0 6px 18px rgba(16, 63, 53, 0.42)'
+        : '0 2px 8px rgba(16, 63, 53, 0.24)';
       pill.style.background = isSelected ? '#103F35' : '#ffffff';
       pill.style.color = isSelected ? '#9BE9CA' : '#103F35';
       pill.style.border = isSelected ? '2px solid #16C784' : '1px solid #D6EDE3';
@@ -119,7 +137,7 @@ export function PortfolioMap({
       dot.style.borderRadius = '9999px';
       dot.style.background = isSelected ? '#16C784' : '#103F35';
       dot.style.border = '2.5px solid #ffffff';
-      dot.style.boxShadow = '0 1px 5px rgba(0, 0, 0, 0.35)';
+      dot.style.boxShadow = '0 1px 5px rgba(0, 0, 0, 0.4)';
 
       btn.appendChild(pill);
       btn.appendChild(dot);
@@ -136,13 +154,13 @@ export function PortfolioMap({
 
     const selected = properties.find((p) => p.id === selectedPropertyId);
     if (selected) {
-      map.easeTo({ center: [selected.lng, selected.lat], zoom: 13.8, duration: 450 });
+      map.easeTo({ center: [selected.lng, selected.lat], zoom: 14.2, duration: 450 });
     } else if (properties.length === 1 && properties[0]) {
-      map.easeTo({ center: [properties[0].lng, properties[0].lat], zoom: 13.5, duration: 400 });
+      map.easeTo({ center: [properties[0].lng, properties[0].lat], zoom: 13.8, duration: 400 });
     } else if (properties.length > 1) {
       const bounds = new maplibregl.LngLatBounds();
       for (const p of properties) bounds.extend([p.lng, p.lat]);
-      map.fitBounds(bounds, { padding: 64, maxZoom: 13.5, duration: 450 });
+      map.fitBounds(bounds, { padding: 64, maxZoom: 13.8, duration: 450 });
     }
   }, [mapLoaded, properties, selectedPropertyId]);
 
@@ -161,8 +179,13 @@ export function PortfolioMap({
   return (
     <div className="relative h-full min-h-[360px] w-full rounded-2xl overflow-hidden border border-[#D6EDE3] bg-[#EFFAF4]">
       <div ref={containerRef} className="w-full h-full" />
-      <div className="pointer-events-none absolute top-3 left-3 rounded-xl bg-white/88 backdrop-blur-md border border-[#D6EDE3] px-3 py-1.5 text-[11px] font-semibold text-[#103F35] shadow-xs">
+
+      <div className="pointer-events-none absolute top-3 left-3 rounded-xl bg-white/90 backdrop-blur-md border border-[#D6EDE3] px-3 py-1.5 text-[11px] font-semibold text-[#103F35] shadow-xs">
         London Portfolio · {properties.length} {properties.length === 1 ? 'listing' : 'listings'}
+      </div>
+
+      <div className="absolute top-3 right-3 z-10">
+        <MapModeToggle mode={mapMode} onChange={setMapMode} />
       </div>
     </div>
   );

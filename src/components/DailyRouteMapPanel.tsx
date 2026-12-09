@@ -5,12 +5,21 @@ import type { Feature, LineString } from 'geojson';
 import maplibregl from 'maplibre-gl';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Clock, MapPin, Navigation, X } from 'lucide-react';
+import { MapModeToggle } from '@/components/MapModeToggle';
 import { formatHumanDate, timeStringToMinutes } from '@/lib/calendar-dates';
 import type { ViewingDto } from '@/lib/client-api';
 import { estimateTravelMinutes, haversineKm } from '@/lib/geo';
+import {
+  addRouteLayers,
+  applyHybridMapMode,
+  POSITRON_STYLE_URL,
+  setupHybridSatelliteLayers,
+  type HybridMapState,
+  type MapVisualMode,
+} from '@/lib/map-layers';
 
-const POSITRON_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 const ROUTE_SOURCE_ID = 'daily-route-line';
+const ROUTE_CASING_ID = 'daily-route-casing';
 const ROUTE_LAYER_ID = 'daily-route-layer';
 const DEFAULT_LONDON_CENTER: [number, number] = [-0.145, 51.515];
 
@@ -42,7 +51,7 @@ function buildStopMarker(index: number, viewing: ViewingDto, isSelected: boolean
   label.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
   label.style.whiteSpace = 'nowrap';
   label.style.marginBottom = '4px';
-  label.style.boxShadow = '0 2px 8px rgba(16, 63, 53, 0.22)';
+  label.style.boxShadow = '0 2px 8px rgba(16, 63, 53, 0.28)';
   label.style.background = isSelected ? '#16C784' : '#ffffff';
   label.style.color = '#103F35';
   label.style.border = isSelected ? '1px solid #103F35' : '1px solid #D6EDE3';
@@ -60,7 +69,7 @@ function buildStopMarker(index: number, viewing: ViewingDto, isSelected: boolean
   circle.style.background = '#103F35';
   circle.style.color = '#9BE9CA';
   circle.style.border = isSelected ? '2.5px solid #16C784' : '2px solid #ffffff';
-  circle.style.boxShadow = '0 2px 6px rgba(0, 0, 0, 0.28)';
+  circle.style.boxShadow = '0 2px 6px rgba(0, 0, 0, 0.35)';
 
   wrap.appendChild(label);
   wrap.appendChild(circle);
@@ -76,10 +85,12 @@ export function DailyRouteMapPanel({
 }: DailyRouteMapPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const hybridStateRef = useRef<HybridMapState | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const onSelectRef = useRef(onSelectViewing);
   onSelectRef.current = onSelectViewing;
 
+  const [mapMode, setMapMode] = useState<MapVisualMode>('map');
   const [mapLoaded, setMapLoaded] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
 
@@ -129,7 +140,7 @@ export function DailyRouteMapPanel({
         center: DEFAULT_LONDON_CENTER,
         zoom: 11.4,
         minZoom: 9,
-        maxZoom: 16,
+        maxZoom: 18,
         dragRotate: false,
         pitchWithRotate: false,
         attributionControl: false,
@@ -149,31 +160,19 @@ export function DailyRouteMapPanel({
       'bottom-right',
     );
     map.on('error', () => {
-      // Keep UI functional even if tile CDN is offline
+      // Keep UI functional even if external tile server is offline
     });
 
     map.once('load', () => {
-      if (!map.getSource(ROUTE_SOURCE_ID)) {
-        map.addSource(ROUTE_SOURCE_ID, {
-          type: 'geojson',
-          data: {
-            type: 'Feature',
-            properties: {},
-            geometry: { type: 'LineString', coordinates: [] },
-          },
-        });
-        map.addLayer({
-          id: ROUTE_LAYER_ID,
-          type: 'line',
-          source: ROUTE_SOURCE_ID,
-          paint: {
-            'line-color': '#103F35',
-            'line-width': 2.5,
-            'line-dasharray': [2, 2],
-            'line-opacity': 0.8,
-          },
-        });
-      }
+      const hybridState = setupHybridSatelliteLayers(map);
+      hybridStateRef.current = hybridState;
+      addRouteLayers(
+        map,
+        ROUTE_SOURCE_ID,
+        ROUTE_CASING_ID,
+        ROUTE_LAYER_ID,
+        hybridState.firstSymbolLayerId,
+      );
       mapRef.current = map;
       setMapLoaded(true);
     });
@@ -181,11 +180,23 @@ export function DailyRouteMapPanel({
     return () => {
       for (const m of markersRef.current) m.remove();
       markersRef.current = [];
+      hybridStateRef.current = null;
       mapRef.current = null;
       setMapLoaded(false);
       map.remove();
     };
   }, []);
+
+  // Apply Normal Map vs Hybrid Satellite toggle immediately
+  useEffect(() => {
+    const map = mapRef.current;
+    const hybridState = hybridStateRef.current;
+    if (!map || !hybridState || !mapLoaded) return;
+    applyHybridMapMode(map, hybridState, mapMode, {
+      casingId: ROUTE_CASING_ID,
+      lineId: ROUTE_LAYER_ID,
+    });
+  }, [mapLoaded, mapMode]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -253,8 +264,8 @@ export function DailyRouteMapPanel({
         </button>
       </div>
 
-      {/* Live MapLibre Map */}
-      <div className="relative h-[260px] shrink-0 bg-[#EFFAF4] border-b border-[#E7F3ED]">
+      {/* Live MapLibre Map with Map / Satellite Toggle */}
+      <div className="relative h-[270px] shrink-0 bg-[#EFFAF4] border-b border-[#E7F3ED]">
         {webglFailed ? (
           <div className="h-full flex flex-col items-center justify-center px-4 text-center gap-1.5 text-xs text-[#4A625B]">
             <MapPin className="w-5 h-5 text-[#0EA56B]" />
@@ -262,7 +273,12 @@ export function DailyRouteMapPanel({
             <p className="text-[11px]">WebGL unavailable — route timeline shown below.</p>
           </div>
         ) : (
-          <div ref={containerRef} className="w-full h-full" />
+          <>
+            <div ref={containerRef} className="w-full h-full" />
+            <div className="absolute top-2.5 right-2.5 z-10">
+              <MapModeToggle mode={mapMode} onChange={setMapMode} compact />
+            </div>
+          </>
         )}
       </div>
 

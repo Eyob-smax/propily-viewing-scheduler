@@ -5,10 +5,19 @@ import type { Feature, LineString } from 'geojson';
 import maplibregl from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
 import { Navigation } from 'lucide-react';
+import { MapModeToggle } from '@/components/MapModeToggle';
 import type { RouteStopSummary, SmartSuggestionDto } from '@/lib/client-api';
+import {
+  addRouteLayers,
+  applyHybridMapMode,
+  POSITRON_STYLE_URL,
+  setupHybridSatelliteLayers,
+  type HybridMapState,
+  type MapVisualMode,
+} from '@/lib/map-layers';
 
-const POSITRON_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 const ROUTE_SOURCE_ID = 'suggestion-route-line';
+const ROUTE_CASING_ID = 'suggestion-route-casing';
 const ROUTE_LAYER_ID = 'suggestion-route-layer';
 
 interface RoutePreviewMapProps {
@@ -35,7 +44,7 @@ function buildMarkerElement(spec: StopMarkerSpec): HTMLElement {
   pill.style.fontSize = '10px';
   pill.style.fontWeight = '700';
   pill.style.whiteSpace = 'nowrap';
-  pill.style.boxShadow = '0 3px 10px rgba(16, 63, 53, 0.22)';
+  pill.style.boxShadow = '0 3px 10px rgba(16, 63, 53, 0.28)';
   pill.style.marginBottom = '4px';
 
   const dot = document.createElement('div');
@@ -43,7 +52,7 @@ function buildMarkerElement(spec: StopMarkerSpec): HTMLElement {
   dot.style.height = spec.kind === 'target' ? '15px' : '11px';
   dot.style.borderRadius = '9999px';
   dot.style.border = '2.5px solid #ffffff';
-  dot.style.boxShadow = '0 1px 4px rgba(0, 0, 0, 0.35)';
+  dot.style.boxShadow = '0 1px 4px rgba(0, 0, 0, 0.4)';
 
   if (spec.kind === 'target') {
     pill.style.background = '#103F35';
@@ -94,11 +103,13 @@ function getOrderedStops(suggestion: SmartSuggestionDto): StopMarkerSpec[] {
 export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const hybridStateRef = useRef<HybridMapState | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const initialCenterRef = useRef<[number, number]>([
     suggestion.targetStop.lng,
     suggestion.targetStop.lat,
   ]);
+  const [mapMode, setMapMode] = useState<MapVisualMode>('map');
   const [mapLoaded, setMapLoaded] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
 
@@ -114,7 +125,7 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
         center: initialCenterRef.current,
         zoom: 12.4,
         minZoom: 9,
-        maxZoom: 16,
+        maxZoom: 18,
         dragRotate: false,
         pitchWithRotate: false,
         attributionControl: false,
@@ -138,27 +149,15 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
     });
 
     map.once('load', () => {
-      if (!map.getSource(ROUTE_SOURCE_ID)) {
-        map.addSource(ROUTE_SOURCE_ID, {
-          type: 'geojson',
-          data: {
-            type: 'Feature',
-            properties: {},
-            geometry: { type: 'LineString', coordinates: [] },
-          },
-        });
-        map.addLayer({
-          id: ROUTE_LAYER_ID,
-          type: 'line',
-          source: ROUTE_SOURCE_ID,
-          paint: {
-            'line-color': '#103F35',
-            'line-width': 3,
-            'line-dasharray': [2, 2],
-            'line-opacity': 0.85,
-          },
-        });
-      }
+      const hybridState = setupHybridSatelliteLayers(map);
+      hybridStateRef.current = hybridState;
+      addRouteLayers(
+        map,
+        ROUTE_SOURCE_ID,
+        ROUTE_CASING_ID,
+        ROUTE_LAYER_ID,
+        hybridState.firstSymbolLayerId,
+      );
       mapRef.current = map;
       setMapLoaded(true);
     });
@@ -166,11 +165,22 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
     return () => {
       for (const marker of markersRef.current) marker.remove();
       markersRef.current = [];
+      hybridStateRef.current = null;
       mapRef.current = null;
       setMapLoaded(false);
       map.remove();
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const hybridState = hybridStateRef.current;
+    if (!map || !hybridState || !mapLoaded) return;
+    applyHybridMapMode(map, hybridState, mapMode, {
+      casingId: ROUTE_CASING_ID,
+      lineId: ROUTE_LAYER_ID,
+    });
+  }, [mapLoaded, mapMode]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -235,9 +245,14 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
   return (
     <div className="relative h-64 lg:h-full lg:min-h-[360px] w-full rounded-2xl overflow-hidden border border-[#D6EDE3] bg-[#EFFAF4]">
       <div ref={containerRef} className="w-full h-full" />
+
       <div className="pointer-events-none absolute top-3 left-3 rounded-xl bg-white/90 backdrop-blur-md border border-[#D6EDE3] px-3 py-1.5 text-[11px] font-semibold text-[#103F35] shadow-xs flex items-center gap-1.5">
         <Navigation className="w-3 h-3 text-[#0EA56B]" />
         {suggestion.agentName} · {suggestion.localStartTime} {suggestion.offsetName}
+      </div>
+
+      <div className="absolute top-3 right-3 z-10">
+        <MapModeToggle mode={mapMode} onChange={setMapMode} />
       </div>
     </div>
   );
