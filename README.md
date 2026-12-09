@@ -66,16 +66,16 @@ flowchart LR
 
 ## Features & Attack Defenses
 
-| Requirement / Attack              | How It Works                                                                                                                                                                                                                              |
-| :-------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Three Roles**                   | `agency_admin` (full agency + audit log), `agent` (own diary only), `landlord` (read-only own properties).                                                                                                                                |
-| **The Data Peek**                 | Every multi-tenant table enforces `FORCE ROW LEVEL SECURITY` (`agency_id = app_agency_id()`). Cross-agency IDs return `404` via API and `0` rows directly in SQL.                                                                         |
-| **The Double Click**              | Two `EXCLUDE USING gist` constraints prevent overlapping property or agent slots (`WHERE status <> 'cancelled'`), paired with sorted `pg_advisory_xact_lock` so 20 simultaneous requests produce 1 winner (`201`) and 19 `409 Conflict`s. |
-| **Live Multi-Window Calendar**    | Day & Week views + mobile agenda subscribe to `/api/events` (SSE backed by Postgres `LISTEN/NOTIFY` and strictly filtered by `agencyId`, `role`, and `userId`).                                                                           |
-| **Smart Suggestions + Route Map** | Ranks top 3 slots by working hours, 30-min viewing fit, and Haversine road-adjusted travel buffers, with a zero-API-key **MapLibre + OpenFreeMap Positron** route preview.                                                                |
-| **The Clock Change (UK DST)**     | All instants stored as `TIMESTAMPTZ` (UTC) and projected via Luxon `Europe/London` (`en-GB`). Tested across `2026-03-29` (23h `GMT→BST`) and `2026-10-25` (25h `BST→GMT`); non-existent `01:30` spring gap returns `400`.                 |
-| **The Stolen Link**               | 32-byte random tokens stored only as SHA-256 hashes; scoped via `SECURITY DEFINER` RPCs to `confirm`, `reschedule`, or `cancel` that single viewing. Tampered (`404`), revoked (`410`), and expired (`410`) links fail safely.            |
-| **Small Screen**                  | Mobile defaults to a thumb-friendly 7-day strip + agenda cards with clickable `tel:` links, bottom-sheet modals, and sticky Smart Suggest / Book actions.                                                                                 |
+| Requirement / Attack                | How It Works                                                                                                                                                                                                                                                                                                                          |
+| :---------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Three Roles**                     | `agency_admin` (full agency + audit log), `agent` (own diary only), `landlord` (read-only own properties).                                                                                                                                                                                                                            |
+| **The Data Peek**                   | Every multi-tenant table enforces `FORCE ROW LEVEL SECURITY` (`agency_id = app_agency_id()`). Cross-agency IDs return `404` via API and `0` rows directly in SQL.                                                                                                                                                                     |
+| **The Double Click**                | Two `EXCLUDE USING gist` constraints prevent overlapping property or agent slots (`WHERE status <> 'cancelled'`), paired with sorted `pg_advisory_xact_lock` so 20 simultaneous requests produce 1 winner (`201`) and 19 `409 Conflict`s.                                                                                             |
+| **Live Multi-Window Calendar**      | Interactive Day & Week views with drag-and-drop rescheduling, live UK time line, and `/api/events` SSE (backed by Postgres `LISTEN/NOTIFY`) showing an animated sync glow across screens—strictly filtered by `agencyId`, `role`, and `userId`.                                                                                       |
+| **Smart Suggestions + Hybrid Maps** | Ranks top 3 slots by agent working hours, 30-min fit, and Haversine road-adjusted travel buffers, paired with interactive London maps (**Normal Map** & **Hybrid Satellite** via zero-key Esri layers + automatic 2D non-WebGL fallback) across the Calendar Route View, Smart Suggestions Studio, Portfolio tab, and Applicant Pass. |
+| **The Clock Change (UK DST)**       | All instants stored as `TIMESTAMPTZ` (UTC) and projected via Luxon `Europe/London` (`en-GB`). Tested across `2026-03-29` (23h `GMT→BST`) and `2026-10-25` (25h `BST→GMT`); non-existent `01:30` spring gap returns `400`.                                                                                                             |
+| **The Stolen Link**                 | 32-byte random tokens stored only as SHA-256 hashes; scoped via `SECURITY DEFINER` RPCs to `confirm`, `reschedule`, or `cancel` that single viewing. Tampered (`404`), revoked (`410`), and expired (`410`) links fail safely.                                                                                                        |
+| **Small Screen**                    | Thumb-first `375px` mobile agenda with a Next Viewing hero card, travel-gap connectors, 1-tap Call/Maps links, slide-over drawers, and a floating bottom dock.                                                                                                                                                                        |
 
 ---
 
@@ -97,7 +97,9 @@ Includes:
 - **Wrong-role test** (Landlord read-only + cross-landlord isolation; Agent diary isolation)
 - **Magic-link security test** (tampered, rotated/revoked, expired, post-cancel)
 - **UK DST clock-change test** (`2026-03-29` and `2026-10-25`)
+- **Live SSE `LISTEN/NOTIFY` & tenant-filtering tests** (staff + magic-link broadcasts)
 - **Smart suggestions & calendar-date unit tests**
+- Self-hosted variable **Outfit** & **JetBrains Mono** fonts in `public/fonts/` (zero external CDN required for Docker builds)
 
 Quality checks & CI:
 
