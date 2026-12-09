@@ -4,6 +4,12 @@ import { runMigrations } from '@db/migrate';
 import { DEMO_PASSWORD, resetAndSeed, SEED_IDS } from '@db/seed';
 import { closePools, getAdminPool, withRls } from '@/lib/db';
 import { hashMagicToken } from '@/lib/magic-links';
+import {
+  canSessionObserveEvent,
+  closeRealtimeListener,
+  subscribeToViewingChanges,
+  type ViewingChangeEvent,
+} from '@/lib/realtime';
 import { GET as getAgents } from '@/app/api/agents/route';
 import { GET as getAuditLogs } from '@/app/api/audit-logs/route';
 import { GET as getDemoAccounts } from '@/app/api/auth/demo-accounts/route';
@@ -162,6 +168,7 @@ describe('Adversarial & End-to-End Security Suite', () => {
   });
 
   afterAll(async () => {
+    await closeRealtimeListener();
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
@@ -626,5 +633,119 @@ describe('Adversarial & End-to-End Security Suite', () => {
     expect(json.dayHours).toBe(24);
     expect(json.suggestions.length).toBe(3);
     expect(json.suggestions[0]!.reason.length).toBeGreaterThan(0);
+  });
+
+  it('Live Multi-Window Sync: Postgres LISTEN/NOTIFY fires for staff & magic-link mutations and filters strictly by agency/role', async () => {
+    const admin = await loginAs('olivia.hart@kensington-demo.co.uk');
+    const received: ViewingChangeEvent[] = [];
+    const unsubscribe = await subscribeToViewingChanges((event) => {
+      received.push(event);
+    });
+
+    async function waitForEvent(
+      predicate: (e: ViewingChangeEvent) => boolean,
+      timeoutMs = 3000,
+    ): Promise<ViewingChangeEvent> {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const match = received.find(predicate);
+        if (match) return match;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      throw new Error('Timed out waiting for Postgres LISTEN/NOTIFY viewing_change event');
+    }
+
+    try {
+      const createRes = await fetch(`${baseUrl}/api/viewings`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: admin.cookie },
+        body: JSON.stringify({
+          propertyId: SEED_IDS.properties.southKen,
+          agentId: SEED_IDS.users.kensingtonAgentSarah,
+          applicantName: 'Realtime Observer',
+          applicantEmail: 'realtime@example.com',
+          localDate: '2026-09-10',
+          localStartTime: '10:00',
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const createBody = (await createRes.json()) as {
+        viewing: { id: string };
+        magicToken: string;
+      };
+      const createdViewingId = createBody.viewing.id;
+
+      const createdEvent = await waitForEvent(
+        (e) => e.viewingId === createdViewingId && e.action === 'viewing.created',
+      );
+      expect(createdEvent.agencyId).toBe(SEED_IDS.agencies.kensington);
+      expect(createdEvent.agentId).toBe(SEED_IDS.users.kensingtonAgentSarah);
+      expect(createdEvent.landlordId).toBe(SEED_IDS.users.kensingtonLandlordArthur);
+
+      // Verify tenant/role SSE delivery rules on the live payload
+      expect(
+        canSessionObserveEvent(
+          {
+            agencyId: SEED_IDS.agencies.kensington,
+            role: 'agency_admin',
+            userId: SEED_IDS.users.kensingtonAdmin,
+          },
+          createdEvent,
+        ),
+      ).toBe(true);
+      expect(
+        canSessionObserveEvent(
+          {
+            agencyId: SEED_IDS.agencies.kensington,
+            role: 'agent',
+            userId: SEED_IDS.users.kensingtonAgentSarah,
+          },
+          createdEvent,
+        ),
+      ).toBe(true);
+      expect(
+        canSessionObserveEvent(
+          {
+            agencyId: SEED_IDS.agencies.kensington,
+            role: 'landlord',
+            userId: SEED_IDS.users.kensingtonLandlordArthur,
+          },
+          createdEvent,
+        ),
+      ).toBe(true);
+      expect(
+        canSessionObserveEvent(
+          {
+            agencyId: SEED_IDS.agencies.kensington,
+            role: 'agent',
+            userId: SEED_IDS.users.kensingtonAgentJames,
+          },
+          createdEvent,
+        ),
+      ).toBe(false);
+      expect(
+        canSessionObserveEvent(
+          {
+            agencyId: SEED_IDS.agencies.camden,
+            role: 'agency_admin',
+            userId: SEED_IDS.users.camdenAdmin,
+          },
+          createdEvent,
+        ),
+      ).toBe(false);
+
+      // Confirm via scoped Applicant Magic Link -> emits viewing.confirmed live
+      const confirmRes = await fetch(`${baseUrl}/api/magic/${createBody.magicToken}/confirm`, {
+        method: 'POST',
+      });
+      expect(confirmRes.status).toBe(200);
+
+      const confirmedEvent = await waitForEvent(
+        (e) => e.viewingId === createdViewingId && e.action === 'viewing.confirmed',
+      );
+      expect(confirmedEvent.status).toBe('confirmed');
+    } finally {
+      unsubscribe();
+    }
   });
 });

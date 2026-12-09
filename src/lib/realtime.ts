@@ -99,3 +99,12 @@ export async function subscribeToViewingChanges(listener: ListenerFn): Promise<(
     subs.delete(listener);
   };
 }
+
+export async function closeRealtimeListener(): Promise<void> {
+  const client = globalForRealtime.__propilyListenClient;
+  globalForRealtime.__propilyListenClient = null;
+  getSubscribers().clear();
+  if (client) {
+    await client.end().catch(() => {});
+  }
+}
