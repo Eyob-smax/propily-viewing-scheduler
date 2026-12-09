@@ -2,106 +2,153 @@ import type maplibregl from 'maplibre-gl';
 
 export type MapVisualMode = 'map' | 'satellite';
 
-export const POSITRON_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
+export const ESRI_MAP_TILES = [
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+];
 
-const SATELLITE_SOURCE_ID = 'propily-esri-satellite';
-const SATELLITE_LAYER_ID = 'propily-esri-satellite-layer';
+export const ESRI_SATELLITE_TILES = [
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+];
 
-export interface HybridMapState {
-  baseFillLayerIds: string[];
-  firstSymbolLayerId: string | undefined;
+export const ESRI_LABELS_TILES = [
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+];
+
+const MAP_LAYER_ID = 'propily-map-layer';
+const SAT_LAYER_ID = 'propily-satellite-layer';
+const SAT_LABELS_LAYER_ID = 'propily-satellite-labels-layer';
+
+/**
+ * Safely checks whether WebGL is available in this browser/GPU environment.
+ */
+export function isWebglAvailable(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    const gl =
+      canvas.getContext('webgl2', { failIfMajorPerformanceCaveat: false }) ||
+      canvas.getContext('webgl', { failIfMajorPerformanceCaveat: false }) ||
+      canvas.getContext('experimental-webgl');
+    return Boolean(gl);
+  } catch {
+    return false;
+  }
 }
 
 /**
- * Installs Esri World Imagery beneath OpenFreeMap vector roads & labels
- * so toggling between Normal Map and Hybrid Satellite is instantaneous
- * without destroying custom GeoJSON route layers.
+ * Inline MapLibre v8 raster hybrid style using zero-API-key Esri map & imagery layers.
+ * style.load fires synchronously, tiles load in 1 HTTP hop, and Map <-> Satellite switching
+ * toggles layer visibility without dropping markers or GeoJSON routes.
  */
-export function setupHybridSatelliteLayers(map: maplibregl.Map): HybridMapState {
-  const baseLayers = map.getStyle().layers ?? [];
-  const firstSymbolLayerId = baseLayers.find((layer) => layer.type === 'symbol')?.id;
-  const baseFillLayerIds = baseLayers
-    .filter((layer) => layer.type === 'fill' || layer.type === 'background')
-    .map((layer) => layer.id);
-
-  if (!map.getSource(SATELLITE_SOURCE_ID)) {
-    map.addSource(SATELLITE_SOURCE_ID, {
-      type: 'raster',
-      tiles: [
-        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      ],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
-    });
-  }
-
-  if (!map.getLayer(SATELLITE_LAYER_ID)) {
-    const insertBefore = baseLayers[0]?.id === 'background' ? baseLayers[1]?.id : baseLayers[0]?.id;
-
-    map.addLayer(
-      {
-        id: SATELLITE_LAYER_ID,
+export function buildHybridMapStyle(
+  initialMode: MapVisualMode = 'map',
+): maplibregl.StyleSpecification {
+  const isSat = initialMode === 'satellite';
+  return {
+    version: 8,
+    sources: {
+      'esri-map': {
         type: 'raster',
-        source: SATELLITE_SOURCE_ID,
-        layout: { visibility: 'none' },
+        tiles: ESRI_MAP_TILES,
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '© Esri, HERE, Garmin, OpenStreetMap',
+      },
+      'esri-satellite': {
+        type: 'raster',
+        tiles: ESRI_SATELLITE_TILES,
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
+      },
+      'esri-labels': {
+        type: 'raster',
+        tiles: ESRI_LABELS_TILES,
+        tileSize: 256,
+        maxzoom: 19,
+      },
+    },
+    layers: [
+      {
+        id: 'propily-bg',
+        type: 'background',
+        paint: { 'background-color': '#EFFAF4' },
+      },
+      {
+        id: MAP_LAYER_ID,
+        type: 'raster',
+        source: 'esri-map',
+        layout: { visibility: isSat ? 'none' : 'visible' },
+      },
+      {
+        id: SAT_LAYER_ID,
+        type: 'raster',
+        source: 'esri-satellite',
+        layout: { visibility: isSat ? 'visible' : 'none' },
         paint: {
-          'raster-saturation': -0.2,
+          'raster-saturation': -0.15,
           'raster-contrast': 0.05,
         },
       },
-      insertBefore,
-    );
-  }
-
-  return { baseFillLayerIds, firstSymbolLayerId };
+      {
+        id: SAT_LABELS_LAYER_ID,
+        type: 'raster',
+        source: 'esri-labels',
+        layout: { visibility: isSat ? 'visible' : 'none' },
+        paint: {
+          'raster-opacity': 0.92,
+        },
+      },
+    ],
+  };
 }
 
 /**
- * Switches between Normal Positron map and Hybrid Satellite (imagery + vector roads & labels).
- * Also updates optional route line paint colors so routes stay high-contrast in both modes.
+ * Switches between Normal Map and Hybrid Satellite (imagery + place labels),
+ * updating GeoJSON route casing/line contrast automatically.
  */
 export function applyHybridMapMode(
   map: maplibregl.Map,
-  state: HybridMapState,
   mode: MapVisualMode,
   routeLayerIds?: { casingId?: string; lineId?: string },
 ): void {
   const isSat = mode === 'satellite';
 
-  if (map.getLayer(SATELLITE_LAYER_ID)) {
-    map.setLayoutProperty(SATELLITE_LAYER_ID, 'visibility', isSat ? 'visible' : 'none');
+  if (map.getLayer(MAP_LAYER_ID)) {
+    map.setLayoutProperty(MAP_LAYER_ID, 'visibility', isSat ? 'none' : 'visible');
+  }
+  if (map.getLayer(SAT_LAYER_ID)) {
+    map.setLayoutProperty(SAT_LAYER_ID, 'visibility', isSat ? 'visible' : 'none');
+  }
+  if (map.getLayer(SAT_LABELS_LAYER_ID)) {
+    map.setLayoutProperty(SAT_LABELS_LAYER_ID, 'visibility', isSat ? 'visible' : 'none');
   }
 
-  for (const layerId of state.baseFillLayerIds) {
-    if (map.getLayer(layerId)) {
-      map.setLayoutProperty(layerId, 'visibility', isSat ? 'none' : 'visible');
-    }
+  if (routeLayerIds?.casingId && map.getLayer(routeLayerIds.casingId)) {
+    map.setPaintProperty(routeLayerIds.casingId, 'line-color', isSat ? '#0B2E27' : '#FFFFFF');
+    map.setPaintProperty(routeLayerIds.casingId, 'line-opacity', isSat ? 0.85 : 0.92);
   }
 
   if (routeLayerIds?.lineId && map.getLayer(routeLayerIds.lineId)) {
     map.setPaintProperty(routeLayerIds.lineId, 'line-color', isSat ? '#16C784' : '#103F35');
-    map.setPaintProperty(routeLayerIds.lineId, 'line-opacity', isSat ? 0.96 : 0.85);
-  }
-
-  if (routeLayerIds?.casingId && map.getLayer(routeLayerIds.casingId)) {
-    map.setPaintProperty(routeLayerIds.casingId, 'line-opacity', isSat ? 0.72 : 0.0);
+    map.setPaintProperty(routeLayerIds.lineId, 'line-opacity', isSat ? 1.0 : 0.95);
   }
 
   map.getContainer().classList.toggle('propily-map-satellite', isSat);
 }
 
 /**
- * Adds a high-contrast GeoJSON route line (with dark casing visible in satellite mode)
- * positioned underneath map text labels so street names stay readable.
+ * Adds a high-contrast GeoJSON route casing + dashed line at the top of the layer stack.
  */
 export function addRouteLayers(
   map: maplibregl.Map,
   sourceId: string,
   casingLayerId: string,
   lineLayerId: string,
-  beforeLayerId?: string,
+  initialMode: MapVisualMode = 'map',
 ): void {
+  const isSat = initialMode === 'satellite';
+
   if (!map.getSource(sourceId)) {
     map.addSource(sourceId, {
       type: 'geojson',
@@ -114,43 +161,44 @@ export function addRouteLayers(
   }
 
   if (!map.getLayer(casingLayerId)) {
-    map.addLayer(
-      {
-        id: casingLayerId,
-        type: 'line',
-        source: sourceId,
-        layout: {
-          'line-cap': 'round',
-          'line-join': 'round',
-        },
-        paint: {
-          'line-color': '#0B2E27',
-          'line-width': 5.5,
-          'line-opacity': 0,
-        },
+    map.addLayer({
+      id: casingLayerId,
+      type: 'line',
+      source: sourceId,
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round',
       },
-      beforeLayerId,
-    );
+      paint: {
+        'line-color': isSat ? '#0B2E27' : '#FFFFFF',
+        'line-width': 6,
+        'line-opacity': isSat ? 0.85 : 0.92,
+      },
+    });
   }
 
   if (!map.getLayer(lineLayerId)) {
-    map.addLayer(
-      {
-        id: lineLayerId,
-        type: 'line',
-        source: sourceId,
-        layout: {
-          'line-cap': 'round',
-          'line-join': 'round',
-        },
-        paint: {
-          'line-color': '#103F35',
-          'line-width': 3,
-          'line-dasharray': [2, 2],
-          'line-opacity': 0.85,
-        },
+    map.addLayer({
+      id: lineLayerId,
+      type: 'line',
+      source: sourceId,
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round',
       },
-      beforeLayerId,
-    );
+      paint: {
+        'line-color': isSat ? '#16C784' : '#103F35',
+        'line-width': 3.5,
+        'line-dasharray': [2.2, 1.8],
+        'line-opacity': isSat ? 1.0 : 0.95,
+      },
+    });
   }
+}
+
+/**
+ * Collapses MapLibre's compact attribution pill to its (i) toggle so controls stay unobstructed.
+ */
+export function collapseAttributionControl(container: HTMLElement): void {
+  container.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
 }

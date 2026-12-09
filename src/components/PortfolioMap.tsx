@@ -2,15 +2,15 @@
 
 import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibregl from 'maplibre-gl';
-import { useEffect, useRef, useState } from 'react';
-import { MapPin } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FallbackTileMap } from '@/components/FallbackTileMap';
 import { MapModeToggle } from '@/components/MapModeToggle';
 import type { PropertyDto } from '@/lib/client-api';
 import {
   applyHybridMapMode,
-  POSITRON_STYLE_URL,
-  setupHybridSatelliteLayers,
-  type HybridMapState,
+  buildHybridMapStyle,
+  collapseAttributionControl,
+  isWebglAvailable,
   type MapVisualMode,
 } from '@/lib/map-layers';
 
@@ -29,24 +29,28 @@ export function PortfolioMap({
 }: PortfolioMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const hybridStateRef = useRef<HybridMapState | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const onSelectRef = useRef(onSelectProperty);
   onSelectRef.current = onSelectProperty;
 
   const [mapMode, setMapMode] = useState<MapVisualMode>('map');
-  const [mapLoaded, setMapLoaded] = useState(false);
+  const [mapReady, setMapReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    if (!isWebglAvailable()) {
+      setWebglFailed(true);
+      return;
+    }
+
     let map: maplibregl.Map;
     try {
       map = new maplibregl.Map({
         container,
-        style: POSITRON_STYLE_URL,
+        style: buildHybridMapStyle('map'),
         center: DEFAULT_LONDON_CENTER,
         zoom: 11.8,
         minZoom: 9,
@@ -61,43 +65,49 @@ export function PortfolioMap({
     }
 
     map.touchZoomRotate.disableRotation();
-    map.addControl(
-      new maplibregl.AttributionControl({
-        compact: true,
-        customAttribution: '© OpenFreeMap / OSM',
-      }),
-      'bottom-right',
-    );
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
     map.on('error', () => {
       // Ignore tile load errors gracefully
     });
 
-    map.once('load', () => {
-      hybridStateRef.current = setupHybridSatelliteLayers(map);
+    const onReady = () => {
+      collapseAttributionControl(container);
+      requestAnimationFrame(() => collapseAttributionControl(container));
       mapRef.current = map;
-      setMapLoaded(true);
+      setMapReady(true);
+    };
+
+    if (map.isStyleLoaded()) {
+      onReady();
+    } else {
+      map.once('style.load', onReady);
+    }
+
+    const ro = new ResizeObserver(() => {
+      map.resize();
     });
+    ro.observe(container);
 
     return () => {
+      ro.disconnect();
       for (const m of markersRef.current) m.remove();
       markersRef.current = [];
-      hybridStateRef.current = null;
       mapRef.current = null;
-      setMapLoaded(false);
+      setMapReady(false);
       map.remove();
     };
   }, []);
 
   useEffect(() => {
     const map = mapRef.current;
-    const hybridState = hybridStateRef.current;
-    if (!map || !hybridState || !mapLoaded) return;
-    applyHybridMapMode(map, hybridState, mapMode);
-  }, [mapLoaded, mapMode]);
+    if (!map || !mapReady) return;
+    applyHybridMapMode(map, mapMode);
+  }, [mapReady, mapMode]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapLoaded) return;
+    if (!map || !mapReady) return;
 
     for (const m of markersRef.current) m.remove();
     markersRef.current = [];
@@ -162,16 +172,31 @@ export function PortfolioMap({
       for (const p of properties) bounds.extend([p.lng, p.lat]);
       map.fitBounds(bounds, { padding: 64, maxZoom: 13.8, duration: 450 });
     }
-  }, [mapLoaded, properties, selectedPropertyId]);
+  }, [mapReady, properties, selectedPropertyId]);
+
+  const fallbackPins = useMemo(
+    () =>
+      properties.map((prop) => ({
+        id: prop.id,
+        lat: prop.lat,
+        lng: prop.lng,
+        label: `£${prop.rentPcm.toLocaleString('en-GB')} · ${prop.postcode}`,
+        active: prop.id === selectedPropertyId,
+        onClick: () => onSelectProperty(prop.id),
+      })),
+    [properties, selectedPropertyId, onSelectProperty],
+  );
 
   if (webglFailed) {
     return (
-      <div className="h-full min-h-[320px] rounded-2xl border border-[#D6EDE3] bg-[#EFFAF4] flex flex-col items-center justify-center gap-2 text-center px-6">
-        <MapPin className="w-6 h-6 text-[#0EA56B]" />
-        <p className="text-sm font-semibold text-[#103F35]">Portfolio Location Map</p>
-        <p className="text-xs text-[#4A625B]">
-          {properties.length} London listings scoped to your agency.
-        </p>
+      <div className="h-full min-h-[360px] w-full rounded-2xl overflow-hidden border border-[#D6EDE3] bg-[#EFFAF4]">
+        <FallbackTileMap
+          mode={mapMode}
+          onModeChange={setMapMode}
+          pins={fallbackPins}
+          togglePosition="top-right"
+          badgeText={`London Portfolio · ${properties.length} ${properties.length === 1 ? 'listing' : 'listings'}`}
+        />
       </div>
     );
   }

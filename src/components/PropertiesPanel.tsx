@@ -34,9 +34,7 @@ export function PropertiesPanel({
   onBookProperty,
   onSuggestProperty,
 }: PropertiesPanelProps) {
-  const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(
-    properties[0]?.id ?? null,
-  );
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(null);
 
   const avgRent = useMemo(() => {
     if (properties.length === 0) return 0;
@@ -67,6 +65,15 @@ export function PropertiesPanel({
               <span className="text-[#4A625B]">Listings: </span>
               <strong className="font-mono-tabular text-[#103F35]">{properties.length}</strong>
             </div>
+            {selectedPropertyId && (
+              <button
+                type="button"
+                onClick={() => setSelectedPropertyId(null)}
+                className="rounded-xl bg-white border border-[#D6EDE3] hover:border-[#16C784] px-3 py-1.5 text-xs font-semibold text-[#103F35] cursor-pointer"
+              >
+                Show all on map
+              </button>
+            )}
             <div className="rounded-xl bg-white border border-[#D6EDE3] px-3 py-1.5 text-xs">
               <span className="text-[#4A625B]">Week viewings: </span>
               <strong className="font-mono-tabular text-[#0EA56B]">{weeklyActiveTotal}</strong>
@@ -94,13 +101,15 @@ export function PropertiesPanel({
               return (
                 <div
                   key={prop.id}
-                  onClick={() => setSelectedPropertyId(prop.id)}
+                  onClick={() =>
+                    setSelectedPropertyId((prev) => (prev === prop.id ? null : prop.id))
+                  }
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      setSelectedPropertyId(prop.id);
+                      setSelectedPropertyId((prev) => (prev === prop.id ? null : prop.id));
                     }
                   }}
                   className={`rounded-2xl bg-white border p-4 transition-all cursor-pointer space-y-3.5 ${
@@ -178,7 +187,7 @@ export function PropertiesPanel({
             <PortfolioMap
               properties={properties}
               selectedPropertyId={selectedPropertyId}
-              onSelectProperty={setSelectedPropertyId}
+              onSelectProperty={(id) => setSelectedPropertyId((prev) => (prev === id ? null : id))}
             />
           </div>
         </div>

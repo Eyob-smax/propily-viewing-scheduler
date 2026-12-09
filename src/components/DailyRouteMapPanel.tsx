@@ -4,7 +4,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import type { Feature, LineString } from 'geojson';
 import maplibregl from 'maplibre-gl';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Clock, MapPin, Navigation, X } from 'lucide-react';
+import { AlertTriangle, Clock, Navigation, X } from 'lucide-react';
+import { FallbackTileMap } from '@/components/FallbackTileMap';
 import { MapModeToggle } from '@/components/MapModeToggle';
 import { formatHumanDate, timeStringToMinutes } from '@/lib/calendar-dates';
 import type { ViewingDto } from '@/lib/client-api';
@@ -12,9 +13,9 @@ import { estimateTravelMinutes, haversineKm } from '@/lib/geo';
 import {
   addRouteLayers,
   applyHybridMapMode,
-  POSITRON_STYLE_URL,
-  setupHybridSatelliteLayers,
-  type HybridMapState,
+  buildHybridMapStyle,
+  collapseAttributionControl,
+  isWebglAvailable,
   type MapVisualMode,
 } from '@/lib/map-layers';
 
@@ -22,6 +23,25 @@ const ROUTE_SOURCE_ID = 'daily-route-line';
 const ROUTE_CASING_ID = 'daily-route-casing';
 const ROUTE_LAYER_ID = 'daily-route-layer';
 const DEFAULT_LONDON_CENTER: [number, number] = [-0.145, 51.515];
+
+function fitStopsCamera(map: maplibregl.Map, coords: [number, number][], animate: boolean): void {
+  const duration = animate ? 350 : 0;
+  if (coords.length === 0) {
+    map.easeTo({ center: DEFAULT_LONDON_CENTER, zoom: 11.4, duration });
+    return;
+  }
+  if (coords.length === 1 && coords[0]) {
+    map.easeTo({ center: coords[0], zoom: 13.6, duration });
+    return;
+  }
+  const bounds = new maplibregl.LngLatBounds();
+  for (const c of coords) bounds.extend(c);
+  map.fitBounds(bounds, {
+    padding: { top: 58, bottom: 32, left: 72, right: 72 },
+    maxZoom: 13.6,
+    duration,
+  });
+}
 
 interface DailyRouteMapPanelProps {
   selectedDate: string;
@@ -85,13 +105,17 @@ export function DailyRouteMapPanel({
 }: DailyRouteMapPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const hybridStateRef = useRef<HybridMapState | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
+  const coordsRef = useRef<[number, number][]>([]);
+  const lastWidthRef = useRef<number>(0);
   const onSelectRef = useRef(onSelectViewing);
   onSelectRef.current = onSelectViewing;
 
   const [mapMode, setMapMode] = useState<MapVisualMode>('map');
-  const [mapLoaded, setMapLoaded] = useState(false);
+  const mapModeRef = useRef<MapVisualMode>('map');
+  mapModeRef.current = mapMode;
+
+  const [mapReady, setMapReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
 
   const dayStops = useMemo(
@@ -132,11 +156,16 @@ export function DailyRouteMapPanel({
     const container = containerRef.current;
     if (!container) return;
 
+    if (!isWebglAvailable()) {
+      setWebglFailed(true);
+      return;
+    }
+
     let map: maplibregl.Map;
     try {
       map = new maplibregl.Map({
         container,
-        style: POSITRON_STYLE_URL,
+        style: buildHybridMapStyle('map'),
         center: DEFAULT_LONDON_CENTER,
         zoom: 11.4,
         minZoom: 9,
@@ -152,55 +181,59 @@ export function DailyRouteMapPanel({
 
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
-    map.addControl(
-      new maplibregl.AttributionControl({
-        compact: true,
-        customAttribution: '© OpenFreeMap / OSM',
-      }),
-      'bottom-right',
-    );
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
     map.on('error', () => {
       // Keep UI functional even if external tile server is offline
     });
 
-    map.once('load', () => {
-      const hybridState = setupHybridSatelliteLayers(map);
-      hybridStateRef.current = hybridState;
-      addRouteLayers(
-        map,
-        ROUTE_SOURCE_ID,
-        ROUTE_CASING_ID,
-        ROUTE_LAYER_ID,
-        hybridState.firstSymbolLayerId,
-      );
+    const onReady = () => {
+      addRouteLayers(map, ROUTE_SOURCE_ID, ROUTE_CASING_ID, ROUTE_LAYER_ID, mapModeRef.current);
+      collapseAttributionControl(container);
+      requestAnimationFrame(() => collapseAttributionControl(container));
       mapRef.current = map;
-      setMapLoaded(true);
+      setMapReady(true);
+    };
+
+    if (map.isStyleLoaded()) {
+      onReady();
+    } else {
+      map.once('style.load', onReady);
+    }
+
+    const ro = new ResizeObserver((entries) => {
+      map.resize();
+      const w = entries[0]?.contentRect.width ?? 0;
+      if (w > 0 && Math.abs(w - lastWidthRef.current) > 2) {
+        lastWidthRef.current = w;
+        if (coordsRef.current.length > 0) {
+          fitStopsCamera(map, coordsRef.current, false);
+        }
+      }
     });
+    ro.observe(container);
 
     return () => {
+      ro.disconnect();
       for (const m of markersRef.current) m.remove();
       markersRef.current = [];
-      hybridStateRef.current = null;
       mapRef.current = null;
-      setMapLoaded(false);
+      setMapReady(false);
       map.remove();
     };
   }, []);
 
-  // Apply Normal Map vs Hybrid Satellite toggle immediately
   useEffect(() => {
     const map = mapRef.current;
-    const hybridState = hybridStateRef.current;
-    if (!map || !hybridState || !mapLoaded) return;
-    applyHybridMapMode(map, hybridState, mapMode, {
+    if (!map || !mapReady) return;
+    applyHybridMapMode(map, mapMode, {
       casingId: ROUTE_CASING_ID,
       lineId: ROUTE_LAYER_ID,
     });
-  }, [mapLoaded, mapMode]);
+  }, [mapReady, mapMode]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapLoaded) return;
+    if (!map || !mapReady) return;
 
     for (const m of markersRef.current) m.remove();
     markersRef.current = [];
@@ -219,6 +252,8 @@ export function DailyRouteMapPanel({
       markersRef.current.push(marker);
     });
 
+    coordsRef.current = coords;
+
     const source = map.getSource(ROUTE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
     if (source) {
       const feature: Feature<LineString> = {
@@ -229,16 +264,22 @@ export function DailyRouteMapPanel({
       source.setData(feature);
     }
 
-    if (coords.length === 0) {
-      map.easeTo({ center: DEFAULT_LONDON_CENTER, zoom: 11.4, duration: 400 });
-    } else if (coords.length === 1 && coords[0]) {
-      map.easeTo({ center: coords[0], zoom: 13.6, duration: 400 });
-    } else {
-      const bounds = new maplibregl.LngLatBounds();
-      for (const c of coords) bounds.extend(c);
-      map.fitBounds(bounds, { padding: 56, maxZoom: 13.8, duration: 450 });
-    }
-  }, [mapLoaded, dayStops, selectedViewingId]);
+    fitStopsCamera(map, coords, false);
+  }, [mapReady, dayStops, selectedViewingId]);
+
+  const fallbackPins = useMemo(
+    () =>
+      dayStops.map((stop, idx) => ({
+        id: stop.id,
+        lat: stop.propertyLat,
+        lng: stop.propertyLng,
+        label: `${stop.localStartTime} · ${stop.propertyPostcode}`,
+        number: idx + 1,
+        active: stop.id === selectedViewingId,
+        onClick: () => onSelectViewing(stop),
+      })),
+    [dayStops, selectedViewingId, onSelectViewing],
+  );
 
   return (
     <aside className="hidden md:flex flex-col w-[330px] xl:w-[370px] shrink-0 h-full bg-white border-l border-[#D6EDE3] animate-drawer-right">
@@ -264,14 +305,17 @@ export function DailyRouteMapPanel({
         </button>
       </div>
 
-      {/* Live MapLibre Map with Map / Satellite Toggle */}
+      {/* Live Map with Map / Satellite Toggle */}
       <div className="relative h-[270px] shrink-0 bg-[#EFFAF4] border-b border-[#E7F3ED]">
         {webglFailed ? (
-          <div className="h-full flex flex-col items-center justify-center px-4 text-center gap-1.5 text-xs text-[#4A625B]">
-            <MapPin className="w-5 h-5 text-[#0EA56B]" />
-            <p className="font-semibold text-[#103F35]">Interactive London Route</p>
-            <p className="text-[11px]">WebGL unavailable — route timeline shown below.</p>
-          </div>
+          <FallbackTileMap
+            mode={mapMode}
+            onModeChange={setMapMode}
+            pins={fallbackPins}
+            drawRoute
+            togglePosition="top-right"
+            compactToggle
+          />
         ) : (
           <>
             <div ref={containerRef} className="w-full h-full" />

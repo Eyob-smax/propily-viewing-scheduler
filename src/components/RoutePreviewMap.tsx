@@ -3,16 +3,17 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { Feature, LineString } from 'geojson';
 import maplibregl from 'maplibre-gl';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigation } from 'lucide-react';
+import { FallbackTileMap } from '@/components/FallbackTileMap';
 import { MapModeToggle } from '@/components/MapModeToggle';
 import type { RouteStopSummary, SmartSuggestionDto } from '@/lib/client-api';
 import {
   addRouteLayers,
   applyHybridMapMode,
-  POSITRON_STYLE_URL,
-  setupHybridSatelliteLayers,
-  type HybridMapState,
+  buildHybridMapStyle,
+  collapseAttributionControl,
+  isWebglAvailable,
   type MapVisualMode,
 } from '@/lib/map-layers';
 
@@ -103,25 +104,33 @@ function getOrderedStops(suggestion: SmartSuggestionDto): StopMarkerSpec[] {
 export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const hybridStateRef = useRef<HybridMapState | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const initialCenterRef = useRef<[number, number]>([
     suggestion.targetStop.lng,
     suggestion.targetStop.lat,
   ]);
+
   const [mapMode, setMapMode] = useState<MapVisualMode>('map');
-  const [mapLoaded, setMapLoaded] = useState(false);
+  const mapModeRef = useRef<MapVisualMode>('map');
+  mapModeRef.current = mapMode;
+
+  const [mapReady, setMapReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    if (!isWebglAvailable()) {
+      setWebglFailed(true);
+      return;
+    }
+
     let map: maplibregl.Map;
     try {
       map = new maplibregl.Map({
         container,
-        style: POSITRON_STYLE_URL,
+        style: buildHybridMapStyle('map'),
         center: initialCenterRef.current,
         zoom: 12.4,
         minZoom: 9,
@@ -137,54 +146,53 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
 
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
-    map.addControl(
-      new maplibregl.AttributionControl({
-        compact: true,
-        customAttribution: '© OpenFreeMap / OSM',
-      }),
-      'bottom-right',
-    );
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
     map.on('error', () => {
       // Keep graceful UI even if external tile server is offline
     });
 
-    map.once('load', () => {
-      const hybridState = setupHybridSatelliteLayers(map);
-      hybridStateRef.current = hybridState;
-      addRouteLayers(
-        map,
-        ROUTE_SOURCE_ID,
-        ROUTE_CASING_ID,
-        ROUTE_LAYER_ID,
-        hybridState.firstSymbolLayerId,
-      );
+    const onReady = () => {
+      addRouteLayers(map, ROUTE_SOURCE_ID, ROUTE_CASING_ID, ROUTE_LAYER_ID, mapModeRef.current);
+      collapseAttributionControl(container);
+      requestAnimationFrame(() => collapseAttributionControl(container));
       mapRef.current = map;
-      setMapLoaded(true);
+      setMapReady(true);
+    };
+
+    if (map.isStyleLoaded()) {
+      onReady();
+    } else {
+      map.once('style.load', onReady);
+    }
+
+    const ro = new ResizeObserver(() => {
+      map.resize();
     });
+    ro.observe(container);
 
     return () => {
+      ro.disconnect();
       for (const marker of markersRef.current) marker.remove();
       markersRef.current = [];
-      hybridStateRef.current = null;
       mapRef.current = null;
-      setMapLoaded(false);
+      setMapReady(false);
       map.remove();
     };
   }, []);
 
   useEffect(() => {
     const map = mapRef.current;
-    const hybridState = hybridStateRef.current;
-    if (!map || !hybridState || !mapLoaded) return;
-    applyHybridMapMode(map, hybridState, mapMode, {
+    if (!map || !mapReady) return;
+    applyHybridMapMode(map, mapMode, {
       casingId: ROUTE_CASING_ID,
       lineId: ROUTE_LAYER_ID,
     });
-  }, [mapLoaded, mapMode]);
+  }, [mapReady, mapMode]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapLoaded) return;
+    if (!map || !mapReady) return;
 
     for (const marker of markersRef.current) marker.remove();
     markersRef.current = [];
@@ -220,24 +228,29 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
       for (const c of coords) bounds.extend(c);
       map.fitBounds(bounds, { padding: 60, maxZoom: 13.8, duration: 450 });
     }
-  }, [mapLoaded, suggestion]);
+  }, [mapReady, suggestion]);
+
+  const fallbackPins = useMemo(() => {
+    return getOrderedStops(suggestion).map((spec, idx) => ({
+      id: `${spec.kind}-${idx}`,
+      lat: spec.stop.lat,
+      lng: spec.stop.lng,
+      label: spec.badge,
+      active: spec.kind === 'target',
+    }));
+  }, [suggestion]);
 
   if (webglFailed) {
     return (
-      <div className="h-64 lg:h-full rounded-2xl border border-[#D6EDE3] bg-[#EFFAF4] p-5 flex flex-col justify-center items-center text-center gap-2">
-        <Navigation className="w-5 h-5 text-[#0EA56B]" />
-        <p className="text-xs font-semibold text-[#103F35]">
-          Route Preview · {suggestion.agentName}
-        </p>
-        <p className="text-[11px] text-[#4A625B]">
-          {suggestion.prevStop
-            ? `${suggestion.prevStop.propertyTitle} (${suggestion.travelBeforeMinutes}m) → `
-            : ''}
-          {suggestion.targetStop.propertyTitle}
-          {suggestion.nextStop
-            ? ` → (${suggestion.travelAfterMinutes}m) ${suggestion.nextStop.propertyTitle}`
-            : ''}
-        </p>
+      <div className="h-64 lg:h-full lg:min-h-[360px] w-full rounded-2xl overflow-hidden border border-[#D6EDE3] bg-[#EFFAF4]">
+        <FallbackTileMap
+          mode={mapMode}
+          onModeChange={setMapMode}
+          pins={fallbackPins}
+          drawRoute
+          togglePosition="top-right"
+          badgeText={`${suggestion.agentName} · ${suggestion.localStartTime} ${suggestion.offsetName}`}
+        />
       </div>
     );
   }

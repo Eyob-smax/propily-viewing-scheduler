@@ -2,14 +2,14 @@
 
 import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibregl from 'maplibre-gl';
-import { useEffect, useRef, useState } from 'react';
-import { MapPin } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FallbackTileMap } from '@/components/FallbackTileMap';
 import { MapModeToggle } from '@/components/MapModeToggle';
 import {
   applyHybridMapMode,
-  POSITRON_STYLE_URL,
-  setupHybridSatelliteLayers,
-  type HybridMapState,
+  buildHybridMapStyle,
+  collapseAttributionControl,
+  isWebglAvailable,
   type MapVisualMode,
 } from '@/lib/map-layers';
 
@@ -21,29 +21,27 @@ interface PropertyPinMapProps {
   heightClass?: string;
 }
 
-export function PropertyPinMap({
-  lat,
-  lng,
-  title,
-  postcode,
-  heightClass = 'h-48',
-}: PropertyPinMapProps) {
+export function PropertyPinMap({ lat, lng, postcode, heightClass = 'h-48' }: PropertyPinMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const hybridStateRef = useRef<HybridMapState | null>(null);
   const [mapMode, setMapMode] = useState<MapVisualMode>('map');
-  const [mapLoaded, setMapLoaded] = useState(false);
+  const [mapReady, setMapReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    if (!isWebglAvailable()) {
+      setWebglFailed(true);
+      return;
+    }
+
     let map: maplibregl.Map;
     try {
       map = new maplibregl.Map({
         container,
-        style: POSITRON_STYLE_URL,
+        style: buildHybridMapStyle('map'),
         center: [lng, lat],
         zoom: 14.5,
         minZoom: 11,
@@ -59,22 +57,23 @@ export function PropertyPinMap({
     }
 
     map.touchZoomRotate.disableRotation();
-    map.addControl(
-      new maplibregl.AttributionControl({
-        compact: true,
-        customAttribution: '© OpenFreeMap / OSM',
-      }),
-      'bottom-right',
-    );
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
     map.on('error', () => {
       // Keep clean UI if external tile server is unreachable
     });
 
-    map.once('load', () => {
-      hybridStateRef.current = setupHybridSatelliteLayers(map);
+    const onReady = () => {
+      collapseAttributionControl(container);
+      requestAnimationFrame(() => collapseAttributionControl(container));
       mapRef.current = map;
-      setMapLoaded(true);
-    });
+      setMapReady(true);
+    };
+
+    if (map.isStyleLoaded()) {
+      onReady();
+    } else {
+      map.once('style.load', onReady);
+    }
 
     const el = document.createElement('div');
     el.style.display = 'flex';
@@ -109,30 +108,49 @@ export function PropertyPinMap({
       .setLngLat([lng, lat])
       .addTo(map);
 
+    const ro = new ResizeObserver(() => {
+      map.resize();
+    });
+    ro.observe(container);
+
     return () => {
+      ro.disconnect();
       marker.remove();
-      hybridStateRef.current = null;
       mapRef.current = null;
-      setMapLoaded(false);
+      setMapReady(false);
       map.remove();
     };
   }, [lat, lng, postcode]);
 
   useEffect(() => {
     const map = mapRef.current;
-    const hybridState = hybridStateRef.current;
-    if (!map || !hybridState || !mapLoaded) return;
-    applyHybridMapMode(map, hybridState, mapMode);
-  }, [mapLoaded, mapMode]);
+    if (!map || !mapReady) return;
+    applyHybridMapMode(map, mapMode);
+  }, [mapReady, mapMode]);
+
+  const fallbackPins = useMemo(
+    () => [
+      {
+        id: 'pin',
+        lat,
+        lng,
+        label: postcode,
+        active: true,
+      },
+    ],
+    [lat, lng, postcode],
+  );
 
   if (webglFailed) {
     return (
-      <div
-        className={`w-full ${heightClass} bg-[#103F35] text-white flex flex-col items-center justify-center gap-1.5 px-4 text-center`}
-      >
-        <MapPin className="w-5 h-5 text-[#16C784]" />
-        <p className="text-xs font-semibold">{title}</p>
-        <span className="font-mono-tabular text-[11px] text-[#9BE9CA]">{postcode}</span>
+      <div className={`w-full ${heightClass} bg-[#EFFAF4] overflow-hidden`}>
+        <FallbackTileMap
+          mode={mapMode}
+          onModeChange={setMapMode}
+          pins={fallbackPins}
+          togglePosition="bottom-left"
+          compactToggle
+        />
       </div>
     );
   }
