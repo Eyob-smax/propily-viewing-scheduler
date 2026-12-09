@@ -1,18 +1,29 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   CalendarClock,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Lock,
   MapPin,
+  Navigation,
   ShieldAlert,
+  Sun,
+  Sunset,
   UserCheck,
   XCircle,
 } from 'lucide-react';
-import { formatHumanDate } from '@/lib/calendar-dates';
+import { PropilyLogo } from '@/components/PropilyLogo';
+import {
+  formatHumanDate,
+  shiftLocalDate,
+  timeStringToMinutes,
+  todayLondonDate,
+} from '@/lib/calendar-dates';
 import {
   ApiClientError,
   apiFetch,
@@ -20,14 +31,28 @@ import {
   type MagicViewingDto,
 } from '@/lib/client-api';
 
+const PropertyPinMap = dynamic(() => import('./PropertyPinMap').then((mod) => mod.PropertyPinMap), {
+  ssr: false,
+  loading: () => <div className="h-48 w-full bg-[#EFFAF4] animate-pulse" />,
+});
+
 interface MagicLinkPortalProps {
   token: string;
 }
 
-const STATUS_BADGE: Record<MagicViewingDto['status'], string> = {
-  confirmed: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-  pending: 'bg-amber-50 text-amber-800 border-amber-200',
-  cancelled: 'bg-slate-100 text-slate-600 border-slate-200',
+const STATUS_BADGE: Record<MagicViewingDto['status'], { label: string; style: string }> = {
+  confirmed: {
+    label: 'Confirmed',
+    style: 'bg-[#16C784] text-[#103F35]',
+  },
+  pending: {
+    label: 'Awaiting confirmation',
+    style: 'bg-amber-400 text-amber-950',
+  },
+  cancelled: {
+    label: 'Cancelled',
+    style: 'bg-slate-200 text-slate-700',
+  },
 };
 
 export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
@@ -96,6 +121,24 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
     }
   }, [rescheduleOpen, rescheduleDate, loadSlots]);
 
+  const quickDays = useMemo(() => {
+    const start = todayLondonDate(viewing?.agencyTimezone ?? 'Europe/London');
+    return Array.from({ length: 5 }, (_, idx) => shiftLocalDate(start, idx));
+  }, [viewing?.agencyTimezone]);
+
+  const groupedSlots = useMemo(() => {
+    const morning: MagicSlotDto[] = [];
+    const afternoon: MagicSlotDto[] = [];
+    for (const slot of slots) {
+      if (timeStringToMinutes(slot.localStartTime) < 12 * 60) {
+        morning.push(slot);
+      } else {
+        afternoon.push(slot);
+      }
+    }
+    return { morning, afternoon };
+  }, [slots]);
+
   async function handleConfirm() {
     setBusy(true);
     setActionError(null);
@@ -106,7 +149,7 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
         { method: 'POST' },
       );
       setViewing(res.viewing);
-      setSuccessNotice('Your viewing is confirmed! We look forward to seeing you.');
+      setSuccessNotice('Your viewing is confirmed. We look forward to welcoming you.');
     } catch (err) {
       setActionError(err instanceof ApiClientError ? err.message : 'Could not confirm viewing.');
     } finally {
@@ -132,13 +175,11 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
       setViewing(res.viewing);
       setRescheduleOpen(false);
       setSuccessNotice(
-        `Viewing rescheduled to ${formatHumanDate(res.viewing.localDate)} at ${res.viewing.localStartTime} ${res.viewing.offsetName}.`,
+        `Moved to ${formatHumanDate(res.viewing.localDate)} at ${res.viewing.localStartTime} ${res.viewing.offsetName}.`,
       );
     } catch (err) {
       setActionError(err instanceof ApiClientError ? err.message : 'Could not reschedule viewing.');
-      if (rescheduleDate) {
-        void loadSlots(rescheduleDate);
-      }
+      if (rescheduleDate) void loadSlots(rescheduleDate);
     } finally {
       setBusy(false);
     }
@@ -165,64 +206,99 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
   }
 
   return (
-    <div className="min-h-screen bg-[#F4FAF7] text-[#0F382B] flex flex-col items-center justify-center px-4 py-8">
-      <div className="w-full max-w-lg space-y-4">
-        {/* Header Brand Pill */}
-        <div className="flex items-center justify-between">
-          <div className="inline-flex items-center gap-2">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#0F382B] text-[#1ED788] font-bold text-sm">
-              P
-            </span>
-            <span className="font-bold text-sm tracking-tight text-[#0F382B]">
-              Propily Applicant Portal
-            </span>
-          </div>
-          <span className="inline-flex items-center gap-1 rounded-full bg-white border border-[#DCEAE3] px-2.5 py-1 text-[11px] font-semibold text-[#0F382B]/75">
-            <Lock className="w-3 h-3 text-[#0D9B5E]" /> Scoped Magic Link
+    <div className="min-h-screen bg-[#EFFAF4] text-[#103F35] flex flex-col items-center justify-center px-4 py-8">
+      <div className="w-full max-w-[500px] space-y-4">
+        {/* Top Minimal Brand Row */}
+        <div className="flex items-center justify-between px-1">
+          <PropilyLogo variant="dark" size="sm" subtitle="Viewing Pass" />
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#D6EDE3] px-3 py-1 text-[11px] font-semibold text-[#4A625B] shadow-2xs">
+            <Lock className="w-3 h-3 text-[#0EA56B]" />
+            Scoped &amp; passwordless
           </span>
         </div>
 
         {loading ? (
-          <div className="h-72 rounded-2xl bg-white border border-[#DCEAE3] animate-pulse" />
+          <div className="h-[440px] rounded-3xl bg-white border border-[#D6EDE3] animate-pulse" />
         ) : fatalError || !viewing ? (
-          <div className="rounded-2xl bg-white border border-[#DCEAE3] p-6 sm:p-8 shadow-xs text-center space-y-3">
-            <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-600">
-              <ShieldAlert className="w-6 h-6" />
+          <div className="rounded-3xl bg-white border border-[#D6EDE3] p-8 shadow-[0_14px_40px_-20px_rgba(16,63,53,0.18)] text-center space-y-3.5 animate-pop-in">
+            <div className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50 border border-rose-200 text-rose-600">
+              <ShieldAlert className="w-7 h-7" />
             </div>
-            <h1 className="text-lg font-bold text-[#0F382B]">Viewing Link Unavailable</h1>
-            <p className="text-sm text-[#0F382B]/75 leading-relaxed">
+            <h1 className="text-xl font-bold text-[#103F35]">Viewing Pass Unavailable</h1>
+            <p className="text-sm text-[#4A625B] leading-relaxed">
               {fatalError ?? 'This viewing link is invalid or has expired.'}
             </p>
-            <p className="text-xs text-[#0F382B]/55 pt-2">
-              For security, magic links are single-viewing, time-limited, and cannot be used to
-              access any other records.
-            </p>
+            <div className="pt-3 border-t border-[#E7F3ED] text-[11px] text-[#4A625B]/80">
+              For your privacy, viewing passes are scoped to a single appointment, expire
+              automatically, and reject modified tokens.
+            </div>
           </div>
         ) : (
-          <div className="rounded-2xl bg-white border border-[#DCEAE3] overflow-hidden shadow-xs">
-            <div className="bg-[#0F382B] text-white p-5 sm:p-6 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1ED788]">
-                  <Building2 className="w-3.5 h-3.5" />
+          /* Luxury Digital Viewing Pass Card */
+          <div className="rounded-3xl bg-white border border-[#D6EDE3] overflow-hidden shadow-[0_18px_50px_-22px_rgba(16,63,53,0.22)] animate-pop-in">
+            {/* Embedded Interactive London Mini-Map Header */}
+            <div className="relative">
+              <PropertyPinMap
+                lat={viewing.propertyLat}
+                lng={viewing.propertyLng}
+                title={viewing.propertyTitle}
+                postcode={viewing.propertyPostcode}
+                heightClass="h-48"
+              />
+
+              {/* Floating Frosted Agency + Status Badges */}
+              <div className="pointer-events-none absolute top-3 inset-x-3 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 backdrop-blur-md border border-[#D6EDE3] px-3 py-1 text-[11px] font-bold text-[#103F35] shadow-xs">
+                  <Building2 className="w-3.5 h-3.5 text-[#0EA56B]" />
                   {viewing.agencyName}
                 </span>
+
                 <span
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${STATUS_BADGE[viewing.status]}`}
+                  className={`rounded-full px-3 py-1 text-[11px] font-bold shadow-xs ${STATUS_BADGE[viewing.status].style}`}
                 >
-                  {viewing.status}
+                  {STATUS_BADGE[viewing.status].label}
                 </span>
               </div>
-              <h1 className="text-xl font-bold tracking-tight">{viewing.propertyTitle}</h1>
-              <p className="text-xs text-emerald-100/80 flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-[#1ED788] shrink-0" />
-                {viewing.propertyAddress}, {viewing.propertyPostcode}
-              </p>
             </div>
 
-            <div className="p-5 sm:p-6 space-y-4">
+            {/* Pass Property Identity */}
+            <div className="px-6 pt-5 pb-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-bold tracking-tight text-[#103F35] leading-snug">
+                    {viewing.propertyTitle}
+                  </h1>
+                  <p className="mt-1 text-xs text-[#4A625B] flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-[#0EA56B] shrink-0" />
+                    {viewing.propertyAddress}, <strong>{viewing.propertyPostcode}</strong>
+                  </p>
+                </div>
+
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${viewing.propertyLat},${viewing.propertyLng}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-[#EFFAF4] hover:bg-[#16C784]/20 border border-[#D6EDE3] px-3 py-1.5 text-[11px] font-semibold text-[#103F35]"
+                >
+                  <Navigation className="w-3 h-3 text-[#0EA56B]" />
+                  Maps
+                  <ExternalLink className="w-2.5 h-2.5 opacity-60" />
+                </a>
+              </div>
+            </div>
+
+            {/* Subtle Ticket Perforation Divider */}
+            <div className="relative flex items-center">
+              <span className="h-5 w-2.5 rounded-r-full bg-[#EFFAF4] border-y border-r border-[#D6EDE3]" />
+              <div className="flex-1 border-t border-dashed border-[#D6EDE3] mx-1" />
+              <span className="h-5 w-2.5 rounded-l-full bg-[#EFFAF4] border-y border-l border-[#D6EDE3]" />
+            </div>
+
+            {/* Pass Metadata & Actions */}
+            <div className="px-6 pt-4 pb-6 space-y-4">
               {successNotice && (
-                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-semibold text-emerald-900 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#0D9B5E] shrink-0" />
+                <div className="rounded-2xl bg-[#EFFAF4] border border-[#16C784] px-4 py-3 text-xs font-semibold text-[#103F35] flex items-center gap-2.5 animate-pop-in">
+                  <CheckCircle2 className="w-4 h-4 text-[#16C784] shrink-0" />
                   {successNotice}
                 </div>
               )}
@@ -230,33 +306,44 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
               {actionError && (
                 <div
                   role="alert"
-                  className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-800"
+                  className="rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs font-medium text-rose-800"
                 >
                   {actionError}
                 </div>
               )}
 
-              <div className="rounded-xl bg-[#F4FAF7] border border-[#DCEAE3] p-4 space-y-2 text-sm">
-                <p className="text-xs text-[#0F382B]/70">
-                  Booked for <strong>{viewing.applicantName}</strong>
-                </p>
-                <div className="flex items-center gap-2 font-bold text-[#0F382B]">
-                  <Clock className="w-4 h-4 text-[#0D9B5E]" />
-                  <span>
-                    {formatHumanDate(viewing.localDate)} · {viewing.localStartTime} –{' '}
-                    {viewing.localEndTime} {viewing.offsetName}
-                  </span>
+              {/* Crisp 2-Column Pass Details */}
+              <div className="grid grid-cols-2 gap-3 rounded-2xl bg-[#FAFDFA] border border-[#E7F3ED] p-4">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#4A625B]">
+                    Appointment (UK)
+                  </p>
+                  <p className="mt-1 text-xs font-bold text-[#103F35]">
+                    {formatHumanDate(viewing.localDate)}
+                  </p>
+                  <p className="mt-0.5 font-mono-tabular text-xs font-semibold text-[#0EA56B] inline-flex items-center gap-1">
+                    <Clock className="w-3 h-3" />
+                    {viewing.localStartTime} – {viewing.localEndTime} {viewing.offsetName}
+                  </p>
                 </div>
-                <p className="text-xs text-[#0F382B]/80 flex items-center gap-1.5">
-                  <UserCheck className="w-3.5 h-3.5 text-[#0D9B5E]" />
-                  Viewing with {viewing.agentFirstName}
-                </p>
+
+                <div className="border-l border-[#E7F3ED] pl-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#4A625B]">
+                    Guest &amp; Host
+                  </p>
+                  <p className="mt-1 text-xs font-bold text-[#103F35] truncate">
+                    {viewing.applicantName}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#4A625B] inline-flex items-center gap-1">
+                    <UserCheck className="w-3 h-3 text-[#0EA56B]" />
+                    Host: {viewing.agentFirstName}
+                  </p>
+                </div>
               </div>
 
               {viewing.status === 'cancelled' ? (
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 text-center">
-                  This viewing has been cancelled. Contact {viewing.agencyName} if you would like to
-                  arrange a new appointment.
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 text-center">
+                  This viewing has been cancelled. Contact {viewing.agencyName} to book a new visit.
                 </div>
               ) : (
                 <>
@@ -267,7 +354,7 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
                         type="button"
                         disabled={busy}
                         onClick={() => void handleConfirm()}
-                        className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1ED788] hover:bg-[#19c37a] text-[#0F382B] font-bold text-xs py-3 px-4 transition-colors disabled:opacity-60 cursor-pointer"
+                        className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#16C784] hover:bg-[#13b376] text-[#103F35] font-bold text-xs py-3 px-4 shadow-xs transition-all disabled:opacity-60 cursor-pointer"
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         Confirm Viewing
@@ -278,17 +365,17 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
                       type="button"
                       disabled={busy}
                       onClick={() => setRescheduleOpen((v) => !v)}
-                      className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F382B] hover:bg-[#164B3A] text-white font-semibold text-xs py-3 px-4 transition-colors disabled:opacity-60 cursor-pointer"
+                      className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#103F35] hover:bg-[#0B2E27] text-white font-semibold text-xs py-3 px-4 transition-all disabled:opacity-60 cursor-pointer"
                     >
-                      <CalendarClock className="w-4 h-4" />
-                      {rescheduleOpen ? 'Close Reschedule' : 'Reschedule'}
+                      <CalendarClock className="w-4 h-4 text-[#16C784]" />
+                      {rescheduleOpen ? 'Close Slots' : 'Reschedule'}
                     </button>
 
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => setConfirmCancelOpen((v) => !v)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-semibold text-xs py-3 px-3.5 transition-colors disabled:opacity-60 cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs py-3 px-3.5 transition-colors disabled:opacity-60 cursor-pointer"
                     >
                       <XCircle className="w-4 h-4" />
                       Cancel
@@ -297,15 +384,15 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
 
                   {/* Two-Step Inline Cancel Confirmation */}
                   {confirmCancelOpen && (
-                    <div className="rounded-xl border border-red-200 bg-red-50/80 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-red-900">
+                    <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 flex flex-wrap items-center justify-between gap-2 text-xs animate-fade-in">
+                      <span className="font-semibold text-rose-900">
                         Cancel this viewing permanently?
                       </span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => setConfirmCancelOpen(false)}
-                          className="rounded-lg bg-white border border-red-200 px-3 py-1.5 font-semibold text-[#0F382B] cursor-pointer"
+                          className="rounded-lg bg-white border border-rose-200 px-3 py-1.5 font-semibold text-[#103F35] cursor-pointer"
                         >
                           Keep Slot
                         </button>
@@ -313,55 +400,109 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
                           type="button"
                           disabled={busy}
                           onClick={() => void handleCancel()}
-                          className="rounded-lg bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 font-semibold cursor-pointer"
+                          className="rounded-lg bg-rose-600 hover:bg-rose-700 text-white px-3 py-1.5 font-semibold cursor-pointer"
                         >
-                          Yes, Cancel Viewing
+                          Yes, Cancel
                         </button>
                       </div>
                     </div>
                   )}
 
-                  {/* Reschedule Available Slots Picker */}
+                  {/* Grouped Morning / Afternoon Reschedule Picker */}
                   {rescheduleOpen && (
-                    <div className="rounded-xl border border-[#0D9B5E]/35 bg-[#F4FAF7]/60 p-4 space-y-3">
+                    <div className="rounded-2xl border border-[#16C784]/50 bg-[#EFFAF4]/60 p-4 space-y-3.5 animate-fade-in">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <label
                           htmlFor="magic-reschedule-date"
-                          className="text-xs font-bold text-[#0F382B]"
+                          className="text-xs font-bold text-[#103F35]"
                         >
-                          Pick a new day (UK time)
+                          Choose a new day
                         </label>
                         <input
                           id="magic-reschedule-date"
                           type="date"
                           value={rescheduleDate}
                           onChange={(e) => setRescheduleDate(e.target.value)}
-                          className="rounded-xl border border-[#DCEAE3] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F382B]"
+                          className="rounded-xl border border-[#D6EDE3] bg-white px-2.5 py-1 text-xs font-mono-tabular font-semibold text-[#103F35]"
                         />
                       </div>
 
+                      {/* Quick Next-5-Days Pills */}
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                        {quickDays.map((d) => {
+                          const active = d === rescheduleDate;
+                          return (
+                            <button
+                              key={d}
+                              type="button"
+                              onClick={() => setRescheduleDate(d)}
+                              className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#103F35] text-white border-[#103F35]'
+                                  : 'bg-white text-[#103F35] border-[#D6EDE3] hover:border-[#16C784]'
+                              }`}
+                            >
+                              {formatHumanDate(d).slice(0, 10)}
+                            </button>
+                          );
+                        })}
+                      </div>
+
                       {loadingSlots ? (
-                        <div className="h-20 rounded-xl bg-white border border-[#DCEAE3] animate-pulse" />
+                        <div className="h-24 rounded-xl bg-white border border-[#D6EDE3] animate-pulse" />
                       ) : slots.length === 0 ? (
-                        <p className="text-xs text-[#0F382B]/70 py-2">
+                        <p className="text-xs text-[#4A625B] py-2 text-center">
                           No available 30-minute slots on {rescheduleDate}. Try another day.
                         </p>
                       ) : (
-                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-56 overflow-y-auto pr-1">
-                          {slots.map((slot) => (
-                            <button
-                              key={slot.startsAt}
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handlePickRescheduleSlot(slot)}
-                              className="rounded-xl border border-[#DCEAE3] bg-white hover:border-[#0F382B] hover:bg-[#1ED788]/20 py-2 px-2 text-xs font-semibold text-[#0F382B] transition-colors disabled:opacity-50 cursor-pointer"
-                            >
-                              {slot.localStartTime}
-                              <span className="block text-[10px] font-normal text-[#0F382B]/60">
-                                {slot.offsetName}
-                              </span>
-                            </button>
-                          ))}
+                        <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
+                          {groupedSlots.morning.length > 0 && (
+                            <div className="space-y-1.5">
+                              <p className="text-[10px] font-bold uppercase tracking-wider text-[#4A625B] flex items-center gap-1">
+                                <Sun className="w-3 h-3 text-amber-500" /> Morning
+                              </p>
+                              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                                {groupedSlots.morning.map((slot) => (
+                                  <button
+                                    key={slot.startsAt}
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handlePickRescheduleSlot(slot)}
+                                    className="rounded-xl border border-[#D6EDE3] bg-white hover:border-[#103F35] hover:bg-[#16C784]/20 py-2 px-2 font-mono-tabular text-xs font-semibold text-[#103F35] transition-colors disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {slot.localStartTime}
+                                    <span className="block text-[9px] font-sans font-normal text-[#4A625B]">
+                                      {slot.offsetName}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {groupedSlots.afternoon.length > 0 && (
+                            <div className="space-y-1.5">
+                              <p className="text-[10px] font-bold uppercase tracking-wider text-[#4A625B] flex items-center gap-1">
+                                <Sunset className="w-3 h-3 text-[#0EA56B]" /> Afternoon
+                              </p>
+                              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                                {groupedSlots.afternoon.map((slot) => (
+                                  <button
+                                    key={slot.startsAt}
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handlePickRescheduleSlot(slot)}
+                                    className="rounded-xl border border-[#D6EDE3] bg-white hover:border-[#103F35] hover:bg-[#16C784]/20 py-2 px-2 font-mono-tabular text-xs font-semibold text-[#103F35] transition-colors disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {slot.localStartTime}
+                                    <span className="block text-[9px] font-sans font-normal text-[#4A625B]">
+                                      {slot.offsetName}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

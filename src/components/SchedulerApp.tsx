@@ -1,29 +1,30 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Eye,
-  EyeOff,
+  AlertTriangle,
+  CalendarDays,
+  CheckCircle2,
+  ClipboardList,
+  Home,
   Plus,
   Radio,
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
-import { AppHeader, type WorkspaceTab } from '@/components/AppHeader';
 import { AuditLogPanel } from '@/components/AuditLogPanel';
 import { BookViewingModal, type BookViewingDraft } from '@/components/BookViewingModal';
 import { CalendarGrid } from '@/components/CalendarGrid';
 import { MobileAgenda } from '@/components/MobileAgenda';
 import { PropertiesPanel } from '@/components/PropertiesPanel';
+import { Sidebar, type WorkspaceTab } from '@/components/Sidebar';
 import { SmartSuggestionsModal } from '@/components/SmartSuggestionsModal';
 import { ViewingDetailModal } from '@/components/ViewingDetailModal';
+import { WorkspaceTopbar } from '@/components/WorkspaceTopbar';
 import { useLiveViewings, type LiveViewingEvent } from '@/hooks/useLiveViewings';
 import {
-  formatHumanDate,
   getWeekDays,
   getWeekUtcRange,
   shiftLocalDate,
@@ -33,28 +34,50 @@ import {
   ApiClientError,
   apiFetch,
   type AgentDto,
+  type DemoAccount,
   type PropertyDto,
   type SessionUser,
   type SmartSuggestionDto,
   type ViewingDto,
 } from '@/lib/client-api';
 
+const DailyRouteMapPanel = dynamic(
+  () => import('./DailyRouteMapPanel').then((mod) => mod.DailyRouteMapPanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="hidden md:block w-[330px] xl:w-[370px] shrink-0 h-full bg-[#EFFAF4] border-l border-[#D6EDE3] animate-pulse" />
+    ),
+  },
+);
+
 interface SchedulerAppProps {
   initialUser: SessionUser;
 }
 
+interface ToastMessage {
+  kind: 'live' | 'success' | 'warning' | 'error';
+  text: string;
+}
+
 export function SchedulerApp({ initialUser }: SchedulerAppProps) {
   const router = useRouter();
-  const [user] = useState<SessionUser>(initialUser);
+  const [user, setUser] = useState<SessionUser>(initialUser);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('calendar');
   const [viewMode, setViewMode] = useState<'week' | 'day'>('week');
   const [selectedDate, setSelectedDate] = useState<string>(() =>
     todayLondonDate(initialUser.agencyTimezone),
   );
+  const [showRouteMap, setShowRouteMap] = useState<boolean>(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
   const [properties, setProperties] = useState<PropertyDto[]>([]);
   const [agents, setAgents] = useState<AgentDto[]>([]);
   const [viewings, setViewings] = useState<ViewingDto[]>([]);
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
+  const [demoPassword, setDemoPassword] = useState('PropilyDemo2026!');
+  const [switchingToEmail, setSwitchingToEmail] = useState<string | null>(null);
+
   const [loadingCalendar, setLoadingCalendar] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -70,9 +93,38 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
   );
 
   const [magicLinksByViewingId, setMagicLinksByViewingId] = useState<Record<string, string>>({});
-  const [liveToast, setLiveToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [justSynced, setJustSynced] = useState(false);
+  const [highlightedViewingIds, setHighlightedViewingIds] = useState<Set<string>>(new Set());
+  const [movingViewingId, setMovingViewingId] = useState<string | null>(null);
   const [auditRefreshTick, setAuditRefreshTick] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
+
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const pushToast = useCallback((next: ToastMessage, durationMs = 3600) => {
+    setToast(next);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+    }, durationMs);
+  }, []);
+
+  const flashViewingCard = useCallback((viewingId: string) => {
+    setHighlightedViewingIds((prev) => {
+      const next = new Set(prev);
+      next.add(viewingId);
+      return next;
+    });
+    setTimeout(() => {
+      setHighlightedViewingIds((prev) => {
+        if (!prev.has(viewingId)) return prev;
+        const next = new Set(prev);
+        next.delete(viewingId);
+        return next;
+      });
+    }, 3800);
+  }, []);
 
   const canEdit = user.role !== 'landlord';
 
@@ -83,6 +135,19 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
   const weekRange = useMemo(
     () => getWeekUtcRange(selectedDate, user.agencyTimezone),
     [selectedDate, user.agencyTimezone],
+  );
+
+  const activeDates = useMemo(() => {
+    const set = new Set<string>();
+    for (const v of viewings) {
+      if (v.status !== 'cancelled') set.add(v.localDate);
+    }
+    return set;
+  }, [viewings]);
+
+  const weekActiveCount = useMemo(
+    () => viewings.filter((v) => v.status !== 'cancelled').length,
+    [viewings],
   );
 
   const loadMetadata = useCallback(async () => {
@@ -101,6 +166,22 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
       }
     }
   }, [canEdit, router]);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<{ accounts: DemoAccount[]; demoPassword: string }>('/api/auth/demo-accounts')
+      .then((res) => {
+        if (!active) return;
+        setDemoAccounts(res.accounts);
+        if (res.demoPassword) setDemoPassword(res.demoPassword);
+      })
+      .catch(() => {
+        // Optional in-app quick switcher
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadViewings = useCallback(async () => {
     setLoadingCalendar(true);
@@ -152,16 +233,79 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
     (event: LiveViewingEvent) => {
       void loadViewings();
       setAuditRefreshTick((t) => t + 1);
+      if (event.viewingId) {
+        flashViewingCard(event.viewingId);
+      }
+      setJustSynced(true);
+      setTimeout(() => setJustSynced(false), 2400);
       const label = event.action.replace('viewing.', '');
-      setLiveToast(`Live sync: viewing ${label}`);
-      setTimeout(() => {
-        setLiveToast((current) => (current === `Live sync: viewing ${label}` ? null : current));
-      }, 3200);
+      pushToast({ kind: 'live', text: `Live update: viewing ${label}` });
     },
-    [loadViewings],
+    [loadViewings, flashViewingCard, pushToast],
   );
 
   const liveState = useLiveViewings(true, handleLiveEvent);
+
+  async function handleMoveViewing(viewingId: string, localDate: string, localStartTime: string) {
+    setMovingViewingId(viewingId);
+    try {
+      const res = await apiFetch<{ viewing: ViewingDto; travelWarning: string | null }>(
+        `/api/viewings/${viewingId}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ localDate, localStartTime }),
+        },
+      );
+      await loadViewings();
+      flashViewingCard(res.viewing.id);
+      setAuditRefreshTick((t) => t + 1);
+      if (res.travelWarning) {
+        pushToast({ kind: 'warning', text: `Moved — ${res.travelWarning}` }, 5200);
+      } else {
+        pushToast({
+          kind: 'success',
+          text: `Moved to ${res.viewing.localDate} at ${res.viewing.localStartTime} ${res.viewing.offsetName}`,
+        });
+      }
+    } catch (err) {
+      const msg =
+        err instanceof ApiClientError ? err.message : 'Slot conflict — could not move viewing.';
+      pushToast({ kind: 'error', text: msg }, 4800);
+    } finally {
+      setMovingViewingId(null);
+    }
+  }
+
+  async function handleQuickSwitchAccount(targetEmail: string) {
+    setSwitchingToEmail(targetEmail);
+    try {
+      const res = await apiFetch<{ user: SessionUser }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email: targetEmail, password: demoPassword }),
+      });
+      setUser(res.user);
+      setActiveViewing(null);
+      setBookDraft(null);
+      setPropertyFilter('all');
+      setAgentFilter('all');
+      if (res.user.role !== 'agency_admin' && activeTab === 'audit') {
+        setActiveTab('calendar');
+      }
+      setMobileMenuOpen(false);
+      pushToast({
+        kind: 'success',
+        text: `Switched to ${res.user.fullName} (${res.user.agencyName})`,
+      });
+      router.refresh();
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        text: err instanceof ApiClientError ? err.message : 'Could not switch role.',
+      });
+    } finally {
+      setSwitchingToEmail(null);
+    }
+  }
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -189,247 +333,103 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
   }
 
   return (
-    <div className="min-h-screen bg-[#F4FAF7] text-[#0F382B]">
-      <AppHeader
+    <div className="h-screen w-screen overflow-hidden flex bg-white text-[#103F35]">
+      {/* Left Workspace Rail */}
+      <Sidebar
         user={user}
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        propertyCount={properties.length}
-        liveState={liveState}
+        selectedDate={selectedDate}
+        onSelectDate={setSelectedDate}
+        activeDates={activeDates}
+        weekViewingCount={weekActiveCount}
+        properties={properties}
+        agents={agents}
+        propertyFilter={propertyFilter}
+        onPropertyFilterChange={setPropertyFilter}
+        agentFilter={agentFilter}
+        onAgentFilterChange={setAgentFilter}
+        showCancelled={showCancelled}
+        onToggleShowCancelled={() => setShowCancelled((v) => !v)}
+        canEdit={canEdit}
+        onOpenBook={() =>
+          setBookDraft({
+            propertyId: propertyFilter !== 'all' ? propertyFilter : properties[0]?.id,
+            localDate: selectedDate,
+            localStartTime: '10:00',
+          })
+        }
+        onOpenSuggest={() => {
+          setSmartSuggestPropertyId(propertyFilter !== 'all' ? propertyFilter : properties[0]?.id);
+          setSmartSuggestOpen(true);
+        }}
+        demoAccounts={demoAccounts}
+        switchingToEmail={switchingToEmail}
+        onQuickSwitchAccount={(email) => void handleQuickSwitchAccount(email)}
         onSignOut={() => void handleSignOut()}
         signingOut={signingOut}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      {/* Live Multi-Window Sync Toast */}
-      {liveToast && (
-        <div className="fixed bottom-20 md:bottom-5 right-4 z-40 rounded-xl bg-[#0F382B] text-white border border-[#1ED788]/50 px-3.5 py-2 text-xs font-semibold shadow-lg flex items-center gap-2">
-          <Radio className="w-3.5 h-3.5 text-[#1ED788] animate-pulse" />
-          {liveToast}
-        </div>
-      )}
+      {/* Right Full-Bleed Workspace Column */}
+      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+        <WorkspaceTopbar
+          user={user}
+          activeTab={activeTab}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          selectedDate={selectedDate}
+          mondayDate={weekRange.mondayDate}
+          sundayDate={weekRange.sundayDate}
+          onJumpToday={() => setSelectedDate(todayLondonDate(user.agencyTimezone))}
+          onStepRange={stepRange}
+          showRouteMap={showRouteMap}
+          onToggleRouteMap={() => setShowRouteMap((v) => !v)}
+          liveState={liveState}
+          justSynced={justSynced}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-4">
+        {/* Landlord Read-Only Context Ribbon */}
         {user.role === 'landlord' && (
-          <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900 flex items-center gap-2.5">
-            <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+          <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-4 sm:px-5 py-2 text-xs text-amber-900 flex items-center gap-2">
+            <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
             <span>
-              <strong>Landlord Read-Only Mode:</strong> You can view confirmed and pending viewings
-              only for properties you own ({properties.length} properties).
+              <strong>Landlord Read-Only Mode</strong> — Scoped via Postgres RLS to your{' '}
+              {properties.length} owned {properties.length === 1 ? 'property' : 'properties'}.
             </span>
           </div>
         )}
 
+        {errorMsg && (
+          <div
+            role="alert"
+            className="shrink-0 bg-rose-50 border-b border-rose-200 px-4 py-2 text-xs font-medium text-rose-800"
+          >
+            {errorMsg}
+          </div>
+        )}
+
+        {/* Primary Canvas */}
         {activeTab === 'calendar' && (
-          <>
-            {/* Calendar Toolbar */}
-            <div className="rounded-2xl bg-white border border-[#DCEAE3] p-3.5 sm:p-4 shadow-xs space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                {/* Date Navigation + DST Quick Jump */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedDate(todayLondonDate(user.agencyTimezone))}
-                    className="rounded-xl border border-[#DCEAE3] bg-[#F4FAF7] hover:border-[#0D9B5E] px-3 py-1.5 text-xs font-semibold text-[#0F382B] cursor-pointer"
-                  >
-                    Today
-                  </button>
-
-                  <div className="inline-flex items-center rounded-xl border border-[#DCEAE3] bg-white">
-                    <button
-                      type="button"
-                      onClick={() => stepRange(-1)}
-                      aria-label="Previous"
-                      className="p-1.5 hover:bg-[#F4FAF7] rounded-l-xl cursor-pointer"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <input
-                      type="date"
-                      aria-label="Jump to date"
-                      value={selectedDate}
-                      onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-                      className="px-2 py-1 text-xs font-semibold text-[#0F382B] bg-transparent border-x border-[#DCEAE3]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => stepRange(1)}
-                      aria-label="Next"
-                      className="p-1.5 hover:bg-[#F4FAF7] rounded-r-xl cursor-pointer"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <span className="hidden lg:inline text-xs font-medium text-[#0F382B]/70 pl-1">
-                    {viewMode === 'week'
-                      ? `${formatHumanDate(weekRange.mondayDate)} – ${formatHumanDate(weekRange.sundayDate)}`
-                      : formatHumanDate(selectedDate)}
-                  </span>
-                </div>
-
-                {/* Desktop Primary Actions + Day/Week Toggle */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="hidden md:inline-flex rounded-xl border border-[#DCEAE3] bg-[#F4FAF7] p-0.5 text-xs font-semibold">
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('day')}
-                      className={`px-3 py-1 rounded-lg transition-colors cursor-pointer ${
-                        viewMode === 'day'
-                          ? 'bg-[#0F382B] text-white'
-                          : 'text-[#0F382B]/75 hover:text-[#0F382B]'
-                      }`}
-                    >
-                      Day
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('week')}
-                      className={`px-3 py-1 rounded-lg transition-colors cursor-pointer ${
-                        viewMode === 'week'
-                          ? 'bg-[#0F382B] text-white'
-                          : 'text-[#0F382B]/75 hover:text-[#0F382B]'
-                      }`}
-                    >
-                      Week
-                    </button>
-                  </div>
-
-                  {canEdit && (
-                    <div className="hidden md:flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSmartSuggestPropertyId(
-                            propertyFilter !== 'all' ? propertyFilter : properties[0]?.id,
-                          );
-                          setSmartSuggestOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#1ED788] hover:bg-[#19c37a] text-[#0F382B] font-bold text-xs px-3.5 py-2 transition-colors cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        Smart Suggest
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setBookDraft({
-                            propertyId:
-                              propertyFilter !== 'all' ? propertyFilter : properties[0]?.id,
-                            localDate: selectedDate,
-                            localStartTime: '10:00',
-                          })
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F382B] hover:bg-[#164B3A] text-white font-semibold text-xs px-3.5 py-2 transition-colors cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        Book Viewing
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Filter Strip + UK Clock-Change Quick Jumps */}
-              <div className="pt-2.5 border-t border-[#DCEAE3]/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    aria-label="Filter by property"
-                    value={propertyFilter}
-                    onChange={(e) => setPropertyFilter(e.target.value)}
-                    className="rounded-xl border border-[#DCEAE3] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F382B]"
-                  >
-                    <option value="all">All properties ({properties.length})</option>
-                    {properties.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.title}
-                      </option>
-                    ))}
-                  </select>
-
-                  {user.role === 'agency_admin' && agents.length > 0 && (
-                    <select
-                      aria-label="Filter by agent"
-                      value={agentFilter}
-                      onChange={(e) => setAgentFilter(e.target.value)}
-                      className="rounded-xl border border-[#DCEAE3] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F382B]"
-                    >
-                      <option value="all">All agents ({agents.length})</option>
-                      {agents.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.fullName}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => setShowCancelled((v) => !v)}
-                    className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
-                      showCancelled
-                        ? 'border-[#0D9B5E] bg-[#F4FAF7] text-[#0F382B]'
-                        : 'border-[#DCEAE3] bg-white text-[#0F382B]/70'
-                    }`}
-                  >
-                    {showCancelled ? (
-                      <Eye className="w-3.5 h-3.5 text-[#0D9B5E]" />
-                    ) : (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    )}
-                    Cancelled
-                  </button>
-                </div>
-
-                {/* UK DST Demo Quick-Jump Pills */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0F382B]/60">
-                    <Clock className="w-3 h-3" /> UK DST Check:
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedDate('2026-03-29')}
-                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold border cursor-pointer ${
-                      selectedDate === '2026-03-29'
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
-                    }`}
-                  >
-                    29 Mar (BST)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedDate('2026-10-25')}
-                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold border cursor-pointer ${
-                      selectedDate === '2026-10-25'
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
-                    }`}
-                  >
-                    25 Oct (GMT)
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {errorMsg && (
-              <div
-                role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800"
-              >
-                {errorMsg}
-              </div>
-            )}
-
+          <div className="flex-1 min-h-0 flex overflow-hidden">
             {loadingCalendar && viewings.length === 0 ? (
-              <div className="h-96 rounded-2xl bg-white border border-[#DCEAE3] animate-pulse" />
+              <div className="flex-1 p-6 bg-white">
+                <div className="h-full w-full rounded-2xl bg-[#EFFAF4]/70 animate-pulse" />
+              </div>
             ) : (
               <>
                 <CalendarGrid
                   mode={viewMode}
                   selectedDate={selectedDate}
+                  agencyTimezone={user.agencyTimezone}
                   weekDays={weekDays}
                   viewings={viewings}
                   canEdit={canEdit}
+                  selectedViewingId={activeViewing?.id}
+                  highlightedViewingIds={highlightedViewingIds}
+                  movingViewingId={movingViewingId}
                   onSelectDate={setSelectedDate}
                   onSlotClick={(localDate, localStartTime) =>
                     setBookDraft({
@@ -439,6 +439,7 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
                     })
                   }
                   onSelectViewing={setActiveViewing}
+                  onMoveViewing={(id, d, t) => void handleMoveViewing(id, d, t)}
                 />
 
                 <MobileAgenda
@@ -446,6 +447,7 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
                   weekDays={weekDays}
                   viewings={viewings}
                   canEdit={canEdit}
+                  highlightedViewingIds={highlightedViewingIds}
                   onSelectDate={setSelectedDate}
                   onSelectViewing={setActiveViewing}
                   onQuickBook={(date) =>
@@ -465,7 +467,18 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
                 />
               </>
             )}
-          </>
+
+            {/* Toggleable Live London Route Map Split-Pane */}
+            {showRouteMap && (
+              <DailyRouteMapPanel
+                selectedDate={selectedDate}
+                viewings={viewings}
+                selectedViewingId={activeViewing?.id}
+                onSelectViewing={setActiveViewing}
+                onClose={() => setShowRouteMap(false)}
+              />
+            )}
+          </div>
         )}
 
         {activeTab === 'properties' && (
@@ -490,42 +503,109 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
         {activeTab === 'audit' && user.role === 'agency_admin' && (
           <AuditLogPanel refreshTick={auditRefreshTick} agencyTimezone={user.agencyTimezone} />
         )}
-      </main>
+      </div>
 
-      {/* Mobile Sticky Bottom Action Bar for Agents between viewings */}
-      {canEdit && activeTab === 'calendar' && (
-        <div className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-xs border-t border-[#DCEAE3] px-4 py-2.5 flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setSmartSuggestPropertyId(
-                propertyFilter !== 'all' ? propertyFilter : properties[0]?.id,
-              );
-              setSmartSuggestOpen(true);
-            }}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1ED788] text-[#0F382B] font-bold text-xs py-3 cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4" />
-            Smart Suggest
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setBookDraft({
-                propertyId: propertyFilter !== 'all' ? propertyFilter : properties[0]?.id,
-                localDate: selectedDate,
-                localStartTime: '10:00',
-              })
-            }
-            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F382B] text-white font-semibold text-xs py-3 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Book Viewing
-          </button>
+      {/* Live Multi-Window / Action Toast */}
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-20 md:bottom-5 right-4 z-50 max-w-sm rounded-2xl border px-4 py-2.5 text-xs font-semibold shadow-xl flex items-center gap-2 animate-pop-in ${
+            toast.kind === 'error'
+              ? 'bg-rose-950 text-white border-rose-500/50'
+              : toast.kind === 'warning'
+                ? 'bg-amber-950 text-amber-50 border-amber-400/50'
+                : 'bg-[#103F35] text-white border-[#16C784]/50'
+          }`}
+        >
+          {toast.kind === 'live' && (
+            <Radio className="w-3.5 h-3.5 text-[#16C784] animate-pulse shrink-0" />
+          )}
+          {toast.kind === 'success' && (
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#16C784] shrink-0" />
+          )}
+          {toast.kind === 'warning' && (
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          )}
+          {toast.kind === 'error' && <ShieldAlert className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
+          <span>{toast.text}</span>
         </div>
       )}
 
-      {/* Modals */}
+      {/* Mobile Floating Frosted Bottom Dock */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-3 inset-x-3 z-30 rounded-2xl bg-white/92 backdrop-blur-lg border border-[#D6EDE3] shadow-[0_12px_32px_-8px_rgba(16,63,53,0.22)] px-2 py-1.5 flex items-center justify-around gap-1"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('calendar')}
+          className={`flex-1 flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold cursor-pointer ${
+            activeTab === 'calendar' ? 'bg-[#EFFAF4] text-[#103F35]' : 'text-[#4A625B]'
+          }`}
+        >
+          <CalendarDays className={`w-4 h-4 ${activeTab === 'calendar' ? 'text-[#0EA56B]' : ''}`} />
+          Diary
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('properties')}
+          className={`flex-1 flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold cursor-pointer ${
+            activeTab === 'properties' ? 'bg-[#EFFAF4] text-[#103F35]' : 'text-[#4A625B]'
+          }`}
+        >
+          <Home className={`w-4 h-4 ${activeTab === 'properties' ? 'text-[#0EA56B]' : ''}`} />
+          Portfolio
+        </button>
+
+        {user.role === 'agency_admin' && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('audit')}
+            className={`flex-1 flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold cursor-pointer ${
+              activeTab === 'audit' ? 'bg-[#EFFAF4] text-[#103F35]' : 'text-[#4A625B]'
+            }`}
+          >
+            <ClipboardList className={`w-4 h-4 ${activeTab === 'audit' ? 'text-[#0EA56B]' : ''}`} />
+            Audit
+          </button>
+        )}
+
+        {canEdit && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setSmartSuggestPropertyId(
+                  propertyFilter !== 'all' ? propertyFilter : properties[0]?.id,
+                );
+                setSmartSuggestOpen(true);
+              }}
+              className="flex-1 flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold text-[#0EA56B] cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" />
+              Suggest
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setBookDraft({
+                  propertyId: propertyFilter !== 'all' ? propertyFilter : properties[0]?.id,
+                  localDate: selectedDate,
+                  localStartTime: '10:00',
+                })
+              }
+              className="flex-1 flex flex-col items-center gap-0.5 rounded-xl bg-[#103F35] text-white py-1.5 text-[10px] font-bold shadow-xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-[#16C784]" />
+              Book
+            </button>
+          </>
+        )}
+      </nav>
+
+      {/* Slide-Over Drawers & Studios */}
       {bookDraft && (
         <BookViewingModal
           user={user}
@@ -539,6 +619,7 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
               [created.id]: magicLinkUrl,
             }));
             void loadViewings();
+            flashViewingCard(created.id);
             setAuditRefreshTick((t) => t + 1);
           }}
         />
@@ -554,6 +635,7 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
           onUpdated={(updated) => {
             setActiveViewing(updated);
             void loadViewings();
+            flashViewingCard(updated.id);
             setAuditRefreshTick((t) => t + 1);
           }}
           onMagicLinkIssued={(viewingId, url) => {
