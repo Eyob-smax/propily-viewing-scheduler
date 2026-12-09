@@ -21,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import { PropilyLogo } from '@/components/PropilyLogo';
+import { getLondonNowInfo } from '@/lib/calendar-dates';
 import {
   ApiClientError,
   apiFetch,
@@ -74,6 +75,17 @@ export function LoginView() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [selectedAgencySlug, setSelectedAgencySlug] = useState<string>('');
   const [copiedPwd, setCopiedPwd] = useState(false);
+  const [ukClock, setUkClock] = useState<{ timeLabel: string; offsetName: string } | null>(null);
+
+  useEffect(() => {
+    const syncClock = () => {
+      const info = getLondonNowInfo('Europe/London');
+      setUkClock({ timeLabel: info.timeLabel, offsetName: info.offsetName });
+    };
+    syncClock();
+    const timer = setInterval(syncClock, 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -167,9 +179,9 @@ export function LoginView() {
         {/* Top: Propily Brand Mark */}
         <div className="relative z-10 flex items-center justify-between gap-4">
           <PropilyLogo variant="light" size="lg" subtitle="Viewing Scheduler" />
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/8 border border-white/12 px-3 py-1 text-[11px] font-medium text-[#9BE9CA]">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/8 border border-white/12 px-3 py-1 font-mono-tabular text-[11px] font-medium text-[#9BE9CA]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#16C784] animate-pulse" />
-            Europe/London
+            {ukClock ? `London · ${ukClock.timeLabel} ${ukClock.offsetName}` : 'Europe/London'}
           </span>
         </div>
 

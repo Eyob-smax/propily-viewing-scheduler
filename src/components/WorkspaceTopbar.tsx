@@ -1,9 +1,15 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Map as MapIcon, Menu } from 'lucide-react';
 import type { WorkspaceTab } from '@/components/Sidebar';
 import type { LiveConnectionState } from '@/hooks/useLiveViewings';
-import { formatHumanDate, formatWeekRangeHeading, getDateOffsetName } from '@/lib/calendar-dates';
+import {
+  formatHumanDate,
+  formatWeekRangeHeading,
+  getDateOffsetName,
+  getLondonNowInfo,
+} from '@/lib/calendar-dates';
 import type { SessionUser } from '@/lib/client-api';
 
 interface WorkspaceTopbarProps {
@@ -40,6 +46,17 @@ export function WorkspaceTopbar({
   onOpenMobileMenu,
 }: WorkspaceTopbarProps) {
   const offsetName = getDateOffsetName(selectedDate, user.agencyTimezone);
+  const [ukClock, setUkClock] = useState<{ timeLabel: string; offsetName: string } | null>(null);
+
+  useEffect(() => {
+    const syncClock = () => {
+      const info = getLondonNowInfo(user.agencyTimezone);
+      setUkClock({ timeLabel: info.timeLabel, offsetName: info.offsetName });
+    };
+    syncClock();
+    const timer = setInterval(syncClock, 30_000);
+    return () => clearInterval(timer);
+  }, [user.agencyTimezone]);
 
   const heading =
     activeTab === 'properties'
@@ -97,9 +114,12 @@ export function WorkspaceTopbar({
           <h1 className="text-sm sm:text-base font-bold tracking-tight text-[#103F35] truncate">
             {heading}
           </h1>
-          {activeTab === 'calendar' && (
-            <span className="hidden sm:inline-flex items-center rounded-md bg-[#EFFAF4] border border-[#D6EDE3] px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-[#4A625B] shrink-0">
-              UK · {offsetName}
+          <span className="hidden sm:inline-flex items-center rounded-md bg-[#EFFAF4] border border-[#D6EDE3] px-2 py-0.5 font-mono-tabular text-[10px] font-semibold text-[#4A625B] shrink-0">
+            {ukClock ? `UK · ${ukClock.timeLabel} ${ukClock.offsetName}` : `UK · ${offsetName}`}
+          </span>
+          {activeTab === 'calendar' && ukClock && offsetName !== ukClock.offsetName && (
+            <span className="hidden md:inline-flex items-center rounded-md bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-indigo-700 shrink-0">
+              Viewing {offsetName}
             </span>
           )}
         </div>
