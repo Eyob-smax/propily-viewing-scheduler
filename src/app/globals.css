@@ -1,43 +1,173 @@
 @import 'tailwindcss';
 
+@font-face {
+  font-family: 'Outfit Variable';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/outfit.woff2') format('woff2-variations');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono.woff2') format('woff2-variations');
+}
+
+@theme inline {
+  --font-sans: 'Outfit Variable', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+  --color-propily-forest: #103f35;
+  --color-propily-forest-deep: #0b2e27;
+  --color-propily-emerald: #16c784;
+  --color-propily-emerald-dark: #0ea56b;
+  --color-propily-mint: #9be9ca;
+  --color-propily-mist: #effaf4;
+  --color-propily-slate: #4a625b;
+  --color-propily-line: #d6ede3;
+  --color-propily-line-soft: #e7f3ed;
+}
+
 :root {
   color-scheme: light;
-  --propily-forest: #0f382b;
-  --propily-forest-hover: #164b3a;
-  --propily-emerald: #1ed788;
-  --propily-emerald-deep: #0d9b5e;
-  --propily-mint-canvas: #f4faf7;
-  --propily-border: #dceae3;
+  --p-forest: #103f35;
+  --p-forest-deep: #0b2e27;
+  --p-emerald: #16c784;
+  --p-emerald-dark: #0ea56b;
+  --p-mint: #9be9ca;
+  --p-mist: #effaf4;
+  --p-slate: #4a625b;
+  --p-line: #d6ede3;
+  --p-line-soft: #e7f3ed;
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 * {
   box-sizing: border-box;
 }
 
+html,
 body {
+  height: 100%;
   margin: 0;
-  background-color: var(--propily-mint-canvas);
-  color: var(--propily-forest);
-  font-family:
-    ui-sans-serif,
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
+  background-color: var(--p-mist);
+  color: var(--p-forest);
+  font-family: 'Outfit Variable', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 :focus-visible {
-  outline: 2px solid var(--propily-emerald-deep);
+  outline: 2px solid var(--p-emerald);
   outline-offset: 2px;
 }
 
-/* Subtle custom scrollbar */
+/* Subtle architectural grid background for editorial surfaces */
+.bg-propily-grid {
+  background-image: radial-gradient(rgba(155, 233, 202, 0.16) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* Smooth custom animations */
+@keyframes drawer-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes sheet-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sse-live-glow {
+  0% {
+    box-shadow:
+      0 0 0 0 rgba(22, 199, 132, 0.72),
+      0 8px 24px -4px rgba(16, 63, 53, 0.18);
+    transform: scale(1.015);
+  }
+  45% {
+    box-shadow:
+      0 0 0 7px rgba(22, 199, 132, 0.14),
+      0 6px 18px -4px rgba(16, 63, 53, 0.12);
+    transform: scale(1);
+  }
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(22, 199, 132, 0),
+      0 1px 2px rgba(16, 63, 53, 0.06);
+    transform: scale(1);
+  }
+}
+
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-drawer-right {
+  animation: drawer-in-right 0.24s var(--ease-out-expo) both;
+}
+
+.animate-sheet-up {
+  animation: sheet-in-up 0.24s var(--ease-out-expo) both;
+}
+
+.animate-fade-in {
+  animation: fade-in 0.18s ease-out both;
+}
+
+.animate-sse-glow {
+  animation: sse-live-glow 1.8s var(--ease-out-expo) 2;
+}
+
+.animate-pop-in {
+  animation: pop-in 0.22s var(--ease-out-expo) both;
+}
+
+/* Crisp custom scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -45,10 +175,17 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c6dbd1;
+  background: rgba(16, 63, 53, 0.16);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #9ec0b0;
+  background: rgba(16, 63, 53, 0.3);
+}
+
+/* MapLibre attribution polish */
+.maplibregl-ctrl-attrib.maplibregl-compact {
+  font-size: 10px;
+  background: rgba(255, 255, 255, 0.84) !important;
+  backdrop-filter: blur(8px);
 }

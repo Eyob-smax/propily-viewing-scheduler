@@ -3,6 +3,8 @@ import {
   BOOKABLE_TIME_OPTIONS,
   computeOverlappingLanes,
   formatAuditTimestamp,
+  formatWeekRangeHeading,
+  getMonthGridDays,
   getWeekDays,
   getWeekUtcRange,
   shiftLocalDate,
@@ -53,5 +55,18 @@ describe('Europe/London calendar date helpers', () => {
     expect(byId.get('c')?.lane).toBe(0);
     expect(BOOKABLE_TIME_OPTIONS[0]).toBe('08:30');
     expect(BOOKABLE_TIME_OPTIONS[BOOKABLE_TIME_OPTIONS.length - 1]).toBe('18:00');
+  });
+
+  it('builds a 42-cell Monday-first month grid and concise week headings', () => {
+    const grid = getMonthGridDays('2026-12-08', 'Europe/London');
+    expect(grid).toHaveLength(42);
+    // 1 Dec 2026 is a Tuesday, so Monday 30 Nov leads the grid
+    expect(grid[0]?.date).toBe('2026-11-30');
+    expect(grid[0]?.inCurrentMonth).toBe(false);
+    expect(grid[1]?.date).toBe('2026-12-01');
+    expect(grid[1]?.inCurrentMonth).toBe(true);
+
+    expect(formatWeekRangeHeading('2026-12-07', '2026-12-13')).toBe('7 – 13 Dec 2026');
+    expect(formatWeekRangeHeading('2026-03-30', '2026-04-05')).toBe('30 Mar – 5 Apr 2026');
   });
 });

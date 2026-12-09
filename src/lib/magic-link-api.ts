@@ -35,6 +35,8 @@ export function serializeMagicInspection(row: MagicInspectRow) {
     propertyTitle: row.property_title,
     propertyAddress: row.property_address,
     propertyPostcode: row.property_postcode,
+    propertyLat: row.property_lat,
+    propertyLng: row.property_lng,
     agentFirstName: row.agent_first_name,
     applicantName: row.applicant_name,
     startsAt: row.starts_at.toISOString(),

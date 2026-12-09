@@ -13,6 +13,13 @@ export interface WeekDayInfo {
   dstTransition: 'spring_forward' | 'fall_back' | null;
 }
 
+export interface MonthDayCell {
+  date: string;
+  dayNumber: number;
+  inCurrentMonth: boolean;
+  isToday: boolean;
+}
+
 export interface PositionedLaneItem<T> {
   item: T;
   lane: number;
@@ -37,8 +44,28 @@ export function todayLondonDate(zone = 'Europe/London'): string {
   return DateTime.now().setZone(zone).toFormat('yyyy-LL-dd');
 }
 
+export function getLondonNowInfo(zone = 'Europe/London'): {
+  date: string;
+  minutesSinceMidnight: number;
+  timeLabel: string;
+  offsetName: string;
+} {
+  const now = DateTime.now().setZone(zone).setLocale('en-GB');
+  return {
+    date: now.toFormat('yyyy-LL-dd'),
+    minutesSinceMidnight: now.hour * 60 + now.minute,
+    timeLabel: now.toFormat('HH:mm'),
+    offsetName: now.offsetNameShort || (now.isInDST ? 'BST' : 'GMT'),
+  };
+}
+
 export function shiftLocalDate(localDate: string, days: number, zone = 'Europe/London'): string {
   const dt = DateTime.fromISO(localDate, { zone }).startOf('day').plus({ days });
+  return dt.toFormat('yyyy-LL-dd');
+}
+
+export function shiftLocalMonth(localDate: string, months: number, zone = 'Europe/London'): string {
+  const dt = DateTime.fromISO(localDate, { zone }).startOf('month').plus({ months });
   return dt.toFormat('yyyy-LL-dd');
 }
 
@@ -73,6 +100,26 @@ export function getWeekDays(anchorDate: string, zone = 'Europe/London'): WeekDay
   return days;
 }
 
+export function getMonthGridDays(anchorDate: string, zone = 'Europe/London'): MonthDayCell[] {
+  const anchor = DateTime.fromISO(anchorDate, { zone }).setLocale('en-GB');
+  const monthStart = anchor.startOf('month');
+  const gridStart = monthStart.startOf('week'); // Monday-first UK calendar
+  const today = todayLondonDate(zone);
+
+  const cells: MonthDayCell[] = [];
+  for (let i = 0; i < 42; i += 1) {
+    const day = gridStart.plus({ days: i });
+    const isoDate = day.toFormat('yyyy-LL-dd');
+    cells.push({
+      date: isoDate,
+      dayNumber: day.day,
+      inCurrentMonth: day.month === monthStart.month && day.year === monthStart.year,
+      isToday: isoDate === today,
+    });
+  }
+  return cells;
+}
+
 export function getWeekUtcRange(
   anchorDate: string,
   zone = 'Europe/London',
@@ -96,11 +143,40 @@ export function formatHumanDate(localDate: string, zone = 'Europe/London'): stri
   return dt.toFormat('ccc d LLL yyyy');
 }
 
+export function formatMonthYear(localDate: string, zone = 'Europe/London'): string {
+  const dt = DateTime.fromISO(localDate, { zone }).setLocale('en-GB');
+  if (!dt.isValid) return localDate;
+  return dt.toFormat('LLLL yyyy');
+}
+
+export function formatWeekRangeHeading(
+  mondayDate: string,
+  sundayDate: string,
+  zone = 'Europe/London',
+): string {
+  const start = DateTime.fromISO(mondayDate, { zone }).setLocale('en-GB');
+  const end = DateTime.fromISO(sundayDate, { zone }).setLocale('en-GB');
+  if (!start.isValid || !end.isValid) return `${mondayDate} – ${sundayDate}`;
+  if (start.month === end.month && start.year === end.year) {
+    return `${start.toFormat('d')} – ${end.toFormat('d LLL yyyy')}`;
+  }
+  if (start.year === end.year) {
+    return `${start.toFormat('d LLL')} – ${end.toFormat('d LLL yyyy')}`;
+  }
+  return `${start.toFormat('d LLL yyyy')} – ${end.toFormat('d LLL yyyy')}`;
+}
+
 export function formatAuditTimestamp(isoUtc: string, zone = 'Europe/London'): string {
   const dt = DateTime.fromISO(isoUtc, { zone: 'utc' }).setZone(zone).setLocale('en-GB');
   if (!dt.isValid) return isoUtc;
   const tzLabel = dt.offsetNameShort || (dt.isInDST ? 'BST' : 'GMT');
   return `${dt.toFormat('d LLL yyyy, HH:mm')} ${tzLabel}`;
+}
+
+export function getDateOffsetName(localDate: string, zone = 'Europe/London'): string {
+  const dt = DateTime.fromISO(localDate, { zone }).set({ hour: 12 }).setLocale('en-GB');
+  if (!dt.isValid) return 'GMT';
+  return dt.offsetNameShort || (dt.isInDST ? 'BST' : 'GMT');
 }
 
 export function timeStringToMinutes(hhmm: string): number {

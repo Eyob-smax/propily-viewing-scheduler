@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Propily Viewing Scheduler',
+  title: 'Propily — Viewing Scheduler',
   description:
-    'Multi-tenant property viewing scheduler with Postgres RLS and live calendar updates',
+    'Multi-tenant UK property viewing scheduler with Postgres RLS, atomic slot locks, live calendar sync, and route-aware smart suggestions.',
 };
 
 export default function RootLayout({
@@ -14,7 +14,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en-GB">
-      <body>{children}</body>
+      <body className="antialiased">{children}</body>
     </html>
   );
 }

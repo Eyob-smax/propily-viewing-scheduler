@@ -118,6 +118,8 @@ export interface MagicViewingDto {
   propertyTitle: string;
   propertyAddress: string;
   propertyPostcode: string;
+  propertyLat: number;
+  propertyLng: number;
   agentFirstName: string;
   applicantName: string;
   startsAt: string;
