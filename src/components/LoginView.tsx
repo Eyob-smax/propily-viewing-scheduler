@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Copy,
   Eye,
   EyeOff,
   Info,
@@ -19,6 +18,7 @@ import {
   ShieldCheck,
   Sparkles,
   Users,
+  X,
 } from 'lucide-react';
 import { PropilyLogo } from '@/components/PropilyLogo';
 import { getLondonNowInfo } from '@/lib/calendar-dates';
@@ -34,6 +34,12 @@ interface DemoAccountsResponse {
   accounts: DemoAccount[];
   demoPassword: string;
 }
+
+const ROLE_ORDER: Record<UserRole, number> = {
+  agency_admin: 0,
+  agent: 1,
+  landlord: 2,
+};
 
 const ROLE_META: Record<UserRole, { label: string; scope: string; pillClass: string }> = {
   agency_admin: {
@@ -60,6 +66,8 @@ function getInitials(name: string): string {
 
 export function LoginView() {
   const router = useRouter();
+  const submitBtnRef = useRef<HTMLButtonElement | null>(null);
+
   const [accounts, setAccounts] = useState<DemoAccount[]>([]);
   const [demoPassword, setDemoPassword] = useState('PropilyDemo2026!');
   const [loadingDemo, setLoadingDemo] = useState(true);
@@ -70,11 +78,10 @@ export function LoginView() {
   const [submitting, setSubmitting] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Minimizable panels so users see the clean original product first
-  const [demoTrayOpen, setDemoTrayOpen] = useState(false);
+  // Demo accounts open by default for click-to-autofill (still minimizable); left architecture notes stay minimized
+  const [demoTrayOpen, setDemoTrayOpen] = useState(true);
   const [guideOpen, setGuideOpen] = useState(false);
-  const [selectedAgencySlug, setSelectedAgencySlug] = useState<string>('');
-  const [copiedPwd, setCopiedPwd] = useState(false);
+  const [selectedAgencySlug, setSelectedAgencySlug] = useState<string>('all');
   const [ukClock, setUkClock] = useState<{ timeLabel: string; offsetName: string } | null>(null);
 
   useEffect(() => {
@@ -94,9 +101,6 @@ export function LoginView() {
         if (!active) return;
         setAccounts(res.accounts);
         if (res.demoPassword) setDemoPassword(res.demoPassword);
-        if (res.accounts[0]?.agencySlug) {
-          setSelectedAgencySlug(res.accounts[0].agencySlug);
-        }
       })
       .catch(() => {
         // Manual sign-in remains fully functional
@@ -123,12 +127,49 @@ export function LoginView() {
         });
       }
     }
-    return Array.from(map.values());
+    for (const group of map.values()) {
+      group.accounts.sort(
+        (a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role] || a.fullName.localeCompare(b.fullName),
+      );
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [accounts]);
 
-  const activeAgency = useMemo(() => {
-    return agencies.find((a) => a.slug === selectedAgencySlug) ?? agencies[0] ?? null;
+  const visibleAgencies = useMemo(() => {
+    if (selectedAgencySlug === 'all') return agencies;
+    const match = agencies.find((a) => a.slug === selectedAgencySlug);
+    return match ? [match] : agencies;
   }, [agencies, selectedAgencySlug]);
+
+  const matchedDemoAccount = useMemo(() => {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) return null;
+    return accounts.find((a) => a.email.toLowerCase() === normalized) ?? null;
+  }, [accounts, email]);
+
+  function fillDemoAccount(acc: DemoAccount, focusSubmit = true) {
+    setErrorMsg(null);
+    setEmail(acc.email);
+    setPassword(demoPassword);
+    if (focusSubmit) {
+      submitBtnRef.current?.focus();
+    }
+  }
+
+  function handleEmailChange(nextEmail: string) {
+    setEmail(nextEmail);
+    const normalized = nextEmail.trim().toLowerCase();
+    const match = accounts.find((a) => a.email.toLowerCase() === normalized);
+    if (match && !password) {
+      setPassword(demoPassword);
+    }
+  }
+
+  function clearPrefilled() {
+    setEmail('');
+    setPassword('');
+    setErrorMsg(null);
+  }
 
   async function performLogin(loginEmail: string, loginPassword: string) {
     setErrorMsg(null);
@@ -155,20 +196,10 @@ export function LoginView() {
     void performLogin(email.trim(), password);
   }
 
-  async function copyPassword() {
-    try {
-      await navigator.clipboard.writeText(demoPassword);
-      setCopiedPwd(true);
-      setTimeout(() => setCopiedPwd(false), 1800);
-    } catch {
-      // Clipboard unavailable in insecure contexts
-    }
-  }
-
   return (
     <div className="min-h-screen bg-[#EFFAF4] text-[#103F35] flex flex-col lg:flex-row">
       {/* Left Brand Showcase — Clean, authentic Propily editorial canvas */}
-      <aside className="relative lg:w-[46%] xl:w-[44%] bg-[#103F35] text-white overflow-hidden flex flex-col justify-between px-7 py-8 sm:px-11 lg:px-14 lg:py-12">
+      <aside className="relative lg:w-[44%] xl:w-[42%] bg-[#103F35] text-white overflow-hidden flex flex-col justify-between px-7 py-8 sm:px-11 lg:px-12 lg:py-11">
         {/* Architectural subtle dot grid & emerald ambient glow */}
         <div className="pointer-events-none absolute inset-0 bg-propily-grid opacity-45" />
         <div
@@ -295,30 +326,47 @@ export function LoginView() {
         </div>
       </aside>
 
-      {/* Right Sign-In Surface — Authentic sign-in first, minimizable demo workspace switcher */}
-      <main className="flex-1 flex flex-col items-center justify-center px-5 py-10 sm:px-10 lg:px-16">
-        <div className="w-full max-w-[440px] space-y-5">
+      {/* Right Sign-In Surface — Sign-in form + all demo accounts click-to-autofill */}
+      <main className="flex-1 flex flex-col items-center justify-center px-4 py-7 sm:px-8 lg:px-12">
+        <div className="w-full max-w-[500px] space-y-4">
           {/* Primary Sign-In Card */}
-          <div className="rounded-3xl bg-white border border-[#D6EDE3] p-7 sm:p-8 shadow-[0_12px_40px_-18px_rgba(16,63,53,0.16)]">
-            <div className="mb-6">
-              <h2 className="text-2xl font-bold tracking-tight text-[#103F35]">
-                Sign in to your agency
-              </h2>
-              <p className="mt-1.5 text-sm text-[#4A625B]">
-                Enter your agency email and password to open your live viewing diary.
-              </p>
+          <div className="rounded-3xl bg-white border border-[#D6EDE3] p-6 sm:p-7 shadow-[0_12px_40px_-18px_rgba(16,63,53,0.16)]">
+            <div className="flex items-start justify-between gap-3 mb-5">
+              <div>
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[#103F35]">
+                  Sign in to your agency
+                </h2>
+                <p className="mt-1 text-xs sm:text-sm text-[#4A625B]">
+                  Enter credentials or pick any demo account below to auto-fill.
+                </p>
+              </div>
+
+              {matchedDemoAccount && (
+                <div className="inline-flex items-center gap-1 rounded-full bg-[#EFFAF4] border border-[#16C784]/40 pl-2.5 pr-1.5 py-1 text-[11px] font-semibold text-[#103F35] shrink-0">
+                  <Check className="w-3 h-3 text-[#16C784]" />
+                  <span>{ROLE_META[matchedDemoAccount.role].label}</span>
+                  <button
+                    type="button"
+                    onClick={clearPrefilled}
+                    aria-label="Clear prefilled credentials"
+                    className="ml-0.5 rounded-full p-0.5 text-[#4A625B] hover:bg-white hover:text-[#103F35] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
             </div>
 
             {errorMsg && (
               <div
                 role="alert"
-                className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+                className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
               >
                 {errorMsg}
               </div>
             )}
 
-            <form onSubmit={handleFormSubmit} className="space-y-4">
+            <form onSubmit={handleFormSubmit} className="space-y-3.5">
               <div>
                 <label
                   htmlFor="login-email"
@@ -329,13 +377,27 @@ export function LoginView() {
                 <input
                   id="login-email"
                   type="email"
+                  list="demo-account-emails"
                   required
                   autoComplete="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => handleEmailChange(e.target.value)}
                   placeholder="name@agency.co.uk"
-                  className="w-full rounded-xl border border-[#D6EDE3] bg-[#EFFAF4]/40 focus:bg-white focus:border-[#103F35] px-3.5 py-2.5 text-sm text-[#103F35] placeholder:text-[#4A625B]/50 transition-colors outline-none"
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-[#103F35] placeholder:text-[#4A625B]/50 transition-colors outline-none ${
+                    matchedDemoAccount
+                      ? 'border-[#16C784] bg-[#EFFAF4]/60 focus:bg-white focus:border-[#103F35]'
+                      : 'border-[#D6EDE3] bg-[#EFFAF4]/40 focus:bg-white focus:border-[#103F35]'
+                  }`}
                 />
+                <datalist id="demo-account-emails">
+                  {accounts.map((acc) => (
+                    <option
+                      key={acc.email}
+                      value={acc.email}
+                      label={`${acc.fullName} · ${ROLE_META[acc.role].label} (${acc.agencyName})`}
+                    />
+                  ))}
+                </datalist>
               </div>
 
               <div>
@@ -354,7 +416,11 @@ export function LoginView() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
-                    className="w-full rounded-xl border border-[#D6EDE3] bg-[#EFFAF4]/40 focus:bg-white focus:border-[#103F35] pl-3.5 pr-10 py-2.5 text-sm text-[#103F35] placeholder:text-[#4A625B]/50 transition-colors outline-none"
+                    className={`w-full rounded-xl border pl-3.5 pr-10 py-2.5 text-sm text-[#103F35] placeholder:text-[#4A625B]/50 transition-colors outline-none ${
+                      matchedDemoAccount && password
+                        ? 'border-[#16C784] bg-[#EFFAF4]/60 focus:bg-white focus:border-[#103F35]'
+                        : 'border-[#D6EDE3] bg-[#EFFAF4]/40 focus:bg-white focus:border-[#103F35]'
+                    }`}
                   />
                   <button
                     type="button"
@@ -368,9 +434,10 @@ export function LoginView() {
               </div>
 
               <button
+                ref={submitBtnRef}
                 type="submit"
                 disabled={submitting !== null}
-                className="w-full mt-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#103F35] hover:bg-[#0B2E27] text-white font-semibold text-sm py-3 px-4 shadow-xs transition-all disabled:opacity-60 cursor-pointer"
+                className="w-full mt-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#103F35] hover:bg-[#0B2E27] text-white font-semibold text-sm py-2.5 px-4 shadow-xs transition-all disabled:opacity-60 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#16C784] focus:ring-offset-2"
               >
                 {submitting && submitting === email.trim() ? (
                   'Signing in...'
@@ -384,13 +451,13 @@ export function LoginView() {
             </form>
           </div>
 
-          {/* Minimizable Sandbox / Demo Accounts Tray (Starts minimized so screen stays clean!) */}
-          <div className="rounded-2xl bg-white/80 backdrop-blur-xs border border-[#D6EDE3] overflow-hidden transition-all">
+          {/* All Demo Accounts Click-to-Autofill Tray (Open by default, still minimizable) */}
+          <div className="rounded-2xl bg-white/90 backdrop-blur-xs border border-[#D6EDE3] overflow-hidden transition-all shadow-xs">
             <button
               type="button"
               onClick={() => setDemoTrayOpen((v) => !v)}
               aria-expanded={demoTrayOpen}
-              className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#EFFAF4]/60 transition-colors cursor-pointer"
+              className="w-full px-5 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#EFFAF4]/60 transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EFFAF4] border border-[#D6EDE3] text-[#0EA56B]">
@@ -401,15 +468,15 @@ export function LoginView() {
                     Demo sandbox accounts
                   </p>
                   <p className="text-[11px] text-[#4A625B] truncate">
-                    {demoTrayOpen
-                      ? 'Pick any synthetic role to sign in immediately'
-                      : '2 agencies · 6 roles (Admin, Agent, Landlord)'}
+                    {loadingDemo
+                      ? 'Loading sandbox accounts...'
+                      : `${agencies.length} agencies · ${accounts.length} accounts — click any row to auto-fill`}
                   </p>
                 </div>
               </div>
 
               <span className="inline-flex items-center gap-1 rounded-lg bg-[#EFFAF4] border border-[#D6EDE3] px-2.5 py-1 text-[11px] font-semibold text-[#103F35] shrink-0">
-                {demoTrayOpen ? 'Minimize' : 'Quick Access'}
+                {demoTrayOpen ? 'Minimize' : 'Show All'}
                 {demoTrayOpen ? (
                   <ChevronUp className="w-3.5 h-3.5 text-[#4A625B]" />
                 ) : (
@@ -419,96 +486,143 @@ export function LoginView() {
             </button>
 
             {demoTrayOpen && (
-              <div className="px-5 pb-5 pt-2 border-t border-[#E7F3ED] space-y-3.5 animate-fade-in">
-                {/* Agency Segmented Tabs */}
+              <div className="px-4 pb-4 pt-2.5 border-t border-[#E7F3ED] space-y-3 animate-fade-in">
                 {loadingDemo ? (
-                  <div className="h-32 rounded-xl bg-[#EFFAF4] animate-pulse" />
+                  <div className="h-40 rounded-xl bg-[#EFFAF4] animate-pulse" />
                 ) : (
                   <>
-                    <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#EFFAF4] p-1 border border-[#D6EDE3]">
+                    {/* Agency Filter Pills (Defaults to All so every account is immediately visible) */}
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-[#EFFAF4] p-1 border border-[#D6EDE3]">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAgencySlug('all')}
+                        className={`flex-1 min-w-[72px] inline-flex items-center justify-center gap-1 rounded-lg py-1.5 px-2 text-[11px] font-semibold transition-all cursor-pointer ${
+                          selectedAgencySlug === 'all'
+                            ? 'bg-white text-[#103F35] shadow-xs'
+                            : 'text-[#4A625B] hover:text-[#103F35]'
+                        }`}
+                      >
+                        All ({accounts.length})
+                      </button>
                       {agencies.map((agency) => {
-                        const isActive = activeAgency?.slug === agency.slug;
+                        const isActive = selectedAgencySlug === agency.slug;
                         return (
                           <button
                             key={agency.slug}
                             type="button"
                             onClick={() => setSelectedAgencySlug(agency.slug)}
-                            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 px-2.5 text-xs font-semibold transition-all cursor-pointer ${
+                            className={`flex-1 min-w-[110px] inline-flex items-center justify-center gap-1 rounded-lg py-1.5 px-2 text-[11px] font-semibold transition-all cursor-pointer ${
                               isActive
                                 ? 'bg-white text-[#103F35] shadow-xs'
                                 : 'text-[#4A625B] hover:text-[#103F35]'
                             }`}
                           >
-                            <Building2 className="w-3.5 h-3.5 text-[#0EA56B]" />
+                            <Building2 className="w-3 h-3 text-[#0EA56B] shrink-0" />
                             <span className="truncate">{agency.name}</span>
                           </button>
                         );
                       })}
                     </div>
 
-                    {/* Account rows for selected agency */}
-                    <div className="space-y-2">
-                      {activeAgency?.accounts.map((acc) => {
-                        const meta = ROLE_META[acc.role];
-                        const isLoading = submitting === acc.email;
-                        return (
-                          <button
-                            key={acc.email}
-                            type="button"
-                            disabled={submitting !== null}
-                            onClick={() => void performLogin(acc.email, demoPassword)}
-                            className="group w-full flex items-center justify-between gap-3 rounded-xl border border-[#E7F3ED] bg-white hover:border-[#16C784] hover:bg-[#EFFAF4]/50 px-3 py-2.5 text-left transition-all disabled:opacity-60 cursor-pointer"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EFFAF4] border border-[#D6EDE3] text-[11px] font-bold text-[#103F35] group-hover:bg-[#103F35] group-hover:text-[#9BE9CA] transition-colors">
-                                {getInitials(acc.fullName)}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-xs font-semibold text-[#103F35] truncate">
-                                    {isLoading ? 'Signing in...' : acc.fullName}
-                                  </span>
-                                  <span
-                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none ${meta.pillClass}`}
+                    {/* Grouped Account List — Click row to auto-fill, or click Sign in for 1-click entry */}
+                    <div className="max-h-[300px] overflow-y-auto pr-0.5 space-y-3">
+                      {visibleAgencies.map((agency) => (
+                        <div key={agency.slug} className="space-y-1.5">
+                          <div className="flex items-center justify-between px-1">
+                            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.07em] text-[#4A625B]">
+                              <Building2 className="w-3 h-3 text-[#0EA56B]" />
+                              {agency.name}
+                            </span>
+                            <span className="font-mono-tabular text-[10px] text-[#4A625B]/70">
+                              {agency.accounts.length} roles
+                            </span>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {agency.accounts.map((acc) => {
+                              const meta = ROLE_META[acc.role];
+                              const isLoading = submitting === acc.email;
+                              const isFilled =
+                                email.trim().toLowerCase() === acc.email.toLowerCase();
+
+                              return (
+                                <div
+                                  key={acc.email}
+                                  role="button"
+                                  tabIndex={0}
+                                  aria-label={`Fill credentials for ${acc.fullName}, ${meta.label} at ${acc.agencyName}`}
+                                  onClick={() => fillDemoAccount(acc)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      fillDemoAccount(acc);
+                                    }
+                                  }}
+                                  className={`group w-full flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-all cursor-pointer ${
+                                    isFilled
+                                      ? 'border-[#16C784] bg-[#EFFAF4]/80 ring-1 ring-[#16C784]/30'
+                                      : 'border-[#E7F3ED] bg-white hover:border-[#16C784]/70 hover:bg-[#EFFAF4]/45'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span
+                                      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold transition-colors ${
+                                        isFilled
+                                          ? 'bg-[#103F35] border-[#103F35] text-[#9BE9CA]'
+                                          : 'bg-[#EFFAF4] border-[#D6EDE3] text-[#103F35] group-hover:bg-[#103F35] group-hover:text-[#9BE9CA]'
+                                      }`}
+                                    >
+                                      {getInitials(acc.fullName)}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-xs font-semibold text-[#103F35] truncate">
+                                          {acc.fullName}
+                                        </span>
+                                        <span
+                                          className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold leading-none shrink-0 ${meta.pillClass}`}
+                                        >
+                                          {meta.label}
+                                        </span>
+                                        {isFilled && (
+                                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0EA56B] shrink-0">
+                                            <Check className="w-3 h-3" /> Filled
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="font-mono-tabular text-[10.5px] text-[#4A625B] truncate mt-0.5">
+                                        {acc.email}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    disabled={submitting !== null}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      fillDemoAccount(acc, false);
+                                      void performLogin(acc.email, demoPassword);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-[#EFFAF4] group-hover:bg-[#103F35] border border-[#D6EDE3] group-hover:border-[#103F35] px-2.5 py-1.5 text-[11px] font-semibold text-[#103F35] group-hover:text-white transition-colors shrink-0 disabled:opacity-60 cursor-pointer"
                                   >
-                                    {meta.label}
-                                  </span>
+                                    <span>{isLoading ? '...' : 'Sign in'}</span>
+                                    {!isLoading && (
+                                      <ArrowRight className="w-3 h-3 text-[#0EA56B] group-hover:text-[#16C784]" />
+                                    )}
+                                  </button>
                                 </div>
-                                <p className="text-[11px] text-[#4A625B] truncate mt-0.5">
-                                  {meta.scope}
-                                </p>
-                              </div>
-                            </div>
-                            <ArrowRight className="w-3.5 h-3.5 text-[#4A625B]/50 group-hover:text-[#103F35] group-hover:translate-x-0.5 transition-all shrink-0" />
-                          </button>
-                        );
-                      })}
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
                     </div>
 
-                    {/* Shared demo password pill */}
-                    <div className="flex items-center justify-between gap-2 rounded-xl bg-[#EFFAF4]/70 border border-[#E7F3ED] px-3 py-2 text-[11px] text-[#4A625B]">
-                      <span>
-                        Shared password:{' '}
-                        <code className="font-mono-tabular font-semibold text-[#103F35]">
-                          {demoPassword}
-                        </code>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void copyPassword()}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0EA56B] hover:text-[#103F35] cursor-pointer"
-                      >
-                        {copiedPwd ? (
-                          <>
-                            <Check className="w-3 h-3" /> Copied
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" /> Copy
-                          </>
-                        )}
-                      </button>
-                    </div>
+                    <p className="text-[11px] text-[#4A625B] text-center pt-0.5">
+                      Click any row to fill email &amp; password automatically, or press{' '}
+                      <strong className="text-[#103F35]">Sign in</strong> to enter directly.
+                    </p>
                   </>
                 )}
               </div>
