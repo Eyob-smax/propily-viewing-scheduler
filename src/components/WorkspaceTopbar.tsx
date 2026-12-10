@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Map as MapIcon, Menu } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Map as MapIcon, Menu, PlayCircle } from 'lucide-react';
 import { PropilyLogo } from '@/components/PropilyLogo';
 import type { WorkspaceTab } from '@/components/Sidebar';
 import type { LiveConnectionState } from '@/hooks/useLiveViewings';
@@ -27,6 +27,8 @@ interface WorkspaceTopbarProps {
   onToggleRouteMap: () => void;
   liveState: LiveConnectionState;
   justSynced: boolean;
+  walkthroughOpen: boolean;
+  onStartWalkthrough: () => void;
   onOpenMobileMenu: () => void;
 }
 
@@ -44,6 +46,8 @@ export function WorkspaceTopbar({
   onToggleRouteMap,
   liveState,
   justSynced,
+  walkthroughOpen,
+  onStartWalkthrough,
   onOpenMobileMenu,
 }: WorkspaceTopbarProps) {
   const offsetName = getDateOffsetName(selectedDate, user.agencyTimezone);
@@ -175,6 +179,24 @@ export function WorkspaceTopbar({
             </button>
           </>
         )}
+
+        {/* Hands-Free Guided Walkthrough Trigger */}
+        <button
+          type="button"
+          onClick={onStartWalkthrough}
+          aria-label="Walk me through"
+          title="Start hands-free animated walkthrough across all pages and features"
+          className={`inline-flex items-center gap-1.5 rounded-xl border px-2 sm:px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+            walkthroughOpen
+              ? 'bg-[#103F35] border-[#103F35] text-white shadow-xs'
+              : 'bg-[#EFFAF4] border-[#16C784]/50 text-[#103F35] hover:bg-[#103F35] hover:border-[#103F35] hover:text-white'
+          }`}
+        >
+          <PlayCircle
+            className={`w-3.5 h-3.5 shrink-0 ${walkthroughOpen ? 'text-[#16C784]' : 'text-[#0EA56B]'}`}
+          />
+          <span className="hidden sm:inline">Walk me through</span>
+        </button>
 
         {/* Live SSE Sync Indicator */}
         <div

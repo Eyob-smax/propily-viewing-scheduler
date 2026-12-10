@@ -164,6 +164,57 @@ body {
   animation: pop-in 0.22s var(--ease-out-expo) both;
 }
 
+@keyframes tour-ring-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px #16c784,
+      0 0 0 6px rgba(22, 199, 132, 0.22);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px #9be9ca,
+      0 0 0 12px rgba(22, 199, 132, 0.08);
+  }
+}
+
+@keyframes tour-click-ripple {
+  0% {
+    transform: scale(0.4);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes tour-drag-vertical {
+  0%,
+  18% {
+    transform: translateY(0px);
+  }
+  58%,
+  76% {
+    transform: translateY(48px);
+  }
+  100% {
+    transform: translateY(0px);
+  }
+}
+
+.animate-tour-ring {
+  animation: tour-ring-pulse 2s ease-in-out infinite;
+}
+
+.animate-tour-ripple {
+  animation: tour-click-ripple 1.4s var(--ease-out-expo) infinite;
+}
+
+.animate-tour-drag-y {
+  animation: tour-drag-vertical 2.8s var(--ease-out-expo) infinite;
+}
+
 /* Crisp custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

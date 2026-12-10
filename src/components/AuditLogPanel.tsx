@@ -104,7 +104,7 @@ export function AuditLogPanel({ refreshTick, agencyTimezone }: AuditLogPanelProp
   }, [logs, actionFilter, actorFilter, query]);
 
   return (
-    <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#EFFAF4]/60">
+    <div data-tour="audit-view" className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#EFFAF4]/60">
       <div className="max-w-5xl mx-auto space-y-5">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">

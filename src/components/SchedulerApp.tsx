@@ -9,14 +9,17 @@ import {
   CheckCircle2,
   ClipboardList,
   Home,
+  PlayCircle,
   Plus,
   Radio,
   ShieldAlert,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { AuditLogPanel } from '@/components/AuditLogPanel';
 import { BookViewingModal, type BookViewingDraft } from '@/components/BookViewingModal';
 import { CalendarGrid } from '@/components/CalendarGrid';
+import { DemoWalkthrough, type WalkthroughStep } from '@/components/DemoWalkthrough';
 import { MobileAgenda } from '@/components/MobileAgenda';
 import { PropertiesPanel } from '@/components/PropertiesPanel';
 import { Sidebar, type WorkspaceTab } from '@/components/Sidebar';
@@ -40,6 +43,12 @@ import {
   type SmartSuggestionDto,
   type ViewingDto,
 } from '@/lib/client-api';
+import type { MapVisualMode } from '@/lib/map-layers';
+import {
+  consumeWorkspaceTourContinuation,
+  isTourDismissed,
+  markTourDismissed,
+} from '@/lib/tour-state';
 
 const DailyRouteMapPanel = dynamic(
   () => import('./DailyRouteMapPanel').then((mod) => mod.DailyRouteMapPanel),
@@ -99,6 +108,12 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
   const [movingViewingId, setMovingViewingId] = useState<string | null>(null);
   const [auditRefreshTick, setAuditRefreshTick] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
+
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const [showTourPrompt, setShowTourPrompt] = useState(false);
+  const [pendingAutoTour, setPendingAutoTour] = useState(false);
+  const [tourMapMode, setTourMapMode] = useState<MapVisualMode | null>(null);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(true);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -346,6 +361,287 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
     });
   }
 
+  useEffect(() => {
+    const syncBp = () => setIsDesktopViewport(window.innerWidth >= 768);
+    syncBp();
+    window.addEventListener('resize', syncBp);
+    return () => window.removeEventListener('resize', syncBp);
+  }, []);
+
+  useEffect(() => {
+    if (consumeWorkspaceTourContinuation()) {
+      setPendingAutoTour(true);
+      setShowTourPrompt(false);
+    } else if (!isTourDismissed()) {
+      setShowTourPrompt(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (pendingAutoTour && !loadingCalendar) {
+      setPendingAutoTour(false);
+      setWalkthroughOpen(true);
+    }
+  }, [pendingAutoTour, loadingCalendar]);
+
+  function resetTourOverlays() {
+    setSmartSuggestOpen(false);
+    setBookDraft(null);
+    setActiveViewing(null);
+    setShowRouteMap(false);
+    setTourMapMode(null);
+    setMobileMenuOpen(false);
+  }
+
+  function startWorkspaceWalkthrough() {
+    setShowTourPrompt(false);
+    resetTourOverlays();
+    setActiveTab('calendar');
+    setViewMode('week');
+    setWalkthroughOpen(true);
+  }
+
+  function handleCloseWalkthrough(reason: 'skip' | 'complete') {
+    setWalkthroughOpen(false);
+    setShowTourPrompt(false);
+    markTourDismissed();
+    resetTourOverlays();
+    setActiveTab('calendar');
+    pushToast({
+      kind: 'success',
+      text:
+        reason === 'complete'
+          ? 'Walkthrough complete — click "Walk me through" anytime to replay.'
+          : 'Tutorial skipped — click "Walk me through" in the top bar anytime.',
+    });
+  }
+
+  const firstActiveViewing = useMemo(
+    () => viewings.find((v) => v.status !== 'cancelled') ?? viewings[0] ?? null,
+    [viewings],
+  );
+
+  const busiestRouteDate = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const v of viewings) {
+      if (v.status === 'cancelled') continue;
+      counts.set(v.localDate, (counts.get(v.localDate) ?? 0) + 1);
+    }
+    let bestDate = firstActiveViewing?.localDate ?? null;
+    let bestCount = 0;
+    for (const [date, count] of counts.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestDate = date;
+      }
+    }
+    return bestDate;
+  }, [firstActiveViewing?.localDate, viewings]);
+
+  const workspaceTourSteps = useMemo<WalkthroughStep[]>(() => {
+    const steps: WalkthroughStep[] = [
+      {
+        id: 'diary-live',
+        badge: 'Live Multi-Window Diary',
+        title: 'UK Viewing Calendar & Live Sync',
+        description:
+          'Every viewing is stored in UTC and projected in UK Europe/London time. Changes stream live across all open windows via PostgreSQL LISTEN/NOTIFY + SSE, strictly scoped by agency and role.',
+        tip: 'Switch Day / Week · Live UK clock · FORCE RLS tenant isolation',
+        selector: isDesktopViewport ? '[data-tour="calendar-grid"]' : '[data-tour="mobile-agenda"]',
+        durationMs: 4800,
+        pointerMotion: 'pulse',
+        pointerAnchor: 'center',
+        onEnter: () => {
+          resetTourOverlays();
+          setActiveTab('calendar');
+          setViewMode('week');
+        },
+      },
+    ];
+
+    if (isDesktopViewport && firstActiveViewing) {
+      steps.push({
+        id: 'calendar-drag-expand',
+        badge: 'Interactive Scheduling',
+        title: 'Drag to Move & Drag to Expand Time',
+        description:
+          'Drag any viewing card to reschedule across days, pull the bottom handle to expand duration in 15-minute snaps, or drag across empty hours to book—all guarded atomically against double bookings.',
+        tip: 'Bottom edge: resize 15m–4h · Card body: drag-and-drop move · Postgres GiST lock',
+        selector: '[data-tour="calendar-card"]',
+        padding: 12,
+        durationMs: 5200,
+        pointerMotion: 'drag-vertical',
+        pointerAnchor: 'bottom',
+        onEnter: () => {
+          resetTourOverlays();
+          setActiveTab('calendar');
+          setViewMode('week');
+        },
+      });
+    }
+
+    if (isDesktopViewport) {
+      steps.push({
+        id: 'route-map',
+        badge: 'Interactive London Maps',
+        title: '3-Mode Route Map (Light · Streets · Satellite)',
+        description:
+          'Open the Route Map split-pane to inspect daily London stops with estimated travel gaps. Watch it flip live from Spotter Light monochrome to Hybrid Satellite—with zero API keys required.',
+        tip: 'Default: Light monochrome · Instant switch to Streets or Hybrid Satellite',
+        selector: '[data-tour="route-map-panel"]',
+        padding: 8,
+        durationMs: 5400,
+        pointerMotion: 'pulse',
+        pointerAnchor: 'top-right',
+        onEnter: () => {
+          resetTourOverlays();
+          setActiveTab('calendar');
+          if (busiestRouteDate) {
+            setSelectedDate(busiestRouteDate);
+          }
+          setTourMapMode('light');
+          setShowRouteMap(true);
+        },
+        onMidStep: () => {
+          setTourMapMode('satellite');
+        },
+      });
+    }
+
+    if (canEdit && properties.length > 0) {
+      steps.push({
+        id: 'smart-suggest',
+        badge: 'Route Optimization',
+        title: 'Smart Route Suggestions Studio',
+        description:
+          'Finds the top 3 agent + time slots that respect working hours, 30-minute fit, and Haversine road-adjusted London travel gaps—previewed right on the route map.',
+        tip: 'Ranks adjacent viewings by travel buffer · One-click prefill into booking',
+        selector: '[data-tour="smart-suggest-modal"]',
+        padding: 8,
+        durationMs: 5000,
+        pointerMotion: 'pulse',
+        pointerAnchor: 'center',
+        onEnter: () => {
+          resetTourOverlays();
+          setActiveTab('calendar');
+          setSmartSuggestPropertyId(properties[0]?.id);
+          setSmartSuggestOpen(true);
+        },
+      });
+
+      steps.push({
+        id: 'book-duration',
+        badge: 'Atomic Slot Booking',
+        title: 'Book with Drag-to-Expand Duration Control',
+        description:
+          'Choose or drag the duration handle directly inside the booking and edit drawers (15m to 4h). Saving atomically locks both property and agent slots and issues an Applicant Magic Pass.',
+        tip: 'Drag bar, Ends-at picker, or 15m–2h presets · Zero double bookings',
+        selector: '[data-tour="book-viewing-modal"]',
+        padding: 8,
+        durationMs: 5000,
+        pointerMotion: 'pulse',
+        pointerAnchor: 'center',
+        onEnter: () => {
+          resetTourOverlays();
+          setActiveTab('calendar');
+          setBookDraft({
+            propertyId: properties[0]?.id,
+            localDate: selectedDate,
+            localStartTime: '10:00',
+            durationMinutes: 60,
+          });
+        },
+      });
+    }
+
+    if (firstActiveViewing) {
+      steps.push({
+        id: 'viewing-inspector',
+        badge: 'Applicant Pass & Slot Edit',
+        title: 'Viewing Inspector & Scoped Magic Link',
+        description:
+          'Inspect applicant details, edit slot duration or notes, confirm/cancel, or issue a one-way SHA-256 hashed passwordless link letting the applicant confirm, reschedule, or cancel only this viewing.',
+        tip: 'Single-purpose scoped link · Revocable & expiring · Full audit logging',
+        selector: '[data-tour="viewing-detail-modal"]',
+        padding: 8,
+        durationMs: 5000,
+        pointerMotion: 'pulse',
+        pointerAnchor: 'center',
+        onEnter: () => {
+          resetTourOverlays();
+          setActiveTab('calendar');
+          setActiveViewing(firstActiveViewing);
+        },
+      });
+    }
+
+    steps.push({
+      id: 'portfolio-map',
+      badge: 'Managed Portfolio',
+      title: 'Split Listings & London Portfolio Map',
+      description:
+        'Browse every agency listing side-by-side with an interactive London map. PostgreSQL Row-Level Security guarantees agencies and landlords only ever see authorized properties.',
+      tip: 'Click any property card to focus on map or jump straight to Smart Suggest',
+      selector: '[data-tour="portfolio-view"]',
+      padding: 8,
+      durationMs: 4800,
+      pointerMotion: 'pulse',
+      pointerAnchor: 'center',
+      onEnter: () => {
+        resetTourOverlays();
+        setActiveTab('properties');
+      },
+    });
+
+    if (user.role === 'agency_admin') {
+      steps.push({
+        id: 'audit-log',
+        badge: 'Compliance & Traceability',
+        title: 'Immutable PostgreSQL Audit Log',
+        description:
+          'Database triggers automatically record every staff and applicant magic-link creation, move, duration change, confirmation, and cancellation with before/after JSON diffs.',
+        tip: 'Filter by actor or action · UK GMT/BST timestamps · Admin-only via RLS',
+        selector: '[data-tour="audit-view"]',
+        padding: 8,
+        durationMs: 4800,
+        pointerMotion: 'pulse',
+        pointerAnchor: 'center',
+        onEnter: () => {
+          resetTourOverlays();
+          setActiveTab('audit');
+        },
+      });
+    }
+
+    steps.push({
+      id: 'dst-and-roles',
+      badge: 'UK DST & Role Switching',
+      title: 'Test UK Clock Changes & Switch Agencies',
+      description:
+        'Jump straight to 29 Mar (GMT→BST) or 25 Oct (BST→GMT) in the sidebar, or click your profile at the bottom-left to switch between Kensington & Co and Camden Estates across all 3 roles.',
+      tip: 'Replay anytime via "Walk me through" in the top bar',
+      selector: isDesktopViewport ? '[data-tour="sidebar-switcher"]' : undefined,
+      padding: 10,
+      durationMs: 5200,
+      pointerMotion: isDesktopViewport ? 'pulse' : 'none',
+      pointerAnchor: 'center',
+      onEnter: () => {
+        resetTourOverlays();
+        setActiveTab('calendar');
+      },
+    });
+
+    return steps;
+  }, [
+    busiestRouteDate,
+    canEdit,
+    firstActiveViewing,
+    isDesktopViewport,
+    properties,
+    selectedDate,
+    user.role,
+  ]);
+
   function stepRange(direction: -1 | 1) {
     const delta = viewMode === 'week' ? 7 * direction : direction;
     setSelectedDate((prev) => shiftLocalDate(prev, delta, user.agencyTimezone));
@@ -407,6 +703,8 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
           onToggleRouteMap={() => setShowRouteMap((v) => !v)}
           liveState={liveState}
           justSynced={justSynced}
+          walkthroughOpen={walkthroughOpen}
+          onStartWalkthrough={startWorkspaceWalkthrough}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
@@ -495,8 +793,12 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
                 selectedDate={selectedDate}
                 viewings={viewings}
                 selectedViewingId={activeViewing?.id}
+                forcedMapMode={tourMapMode}
                 onSelectViewing={setActiveViewing}
-                onClose={() => setShowRouteMap(false)}
+                onClose={() => {
+                  setTourMapMode(null);
+                  setShowRouteMap(false);
+                }}
               />
             )}
           </div>
@@ -674,6 +976,50 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
           onPickSuggestion={handlePickSuggestion}
         />
       )}
+
+      {/* Clean First-Visit Walkthrough Prompt (Non-blocking & instantly skippable) */}
+      {showTourPrompt && !walkthroughOpen && !toast && (
+        <div className="fixed bottom-20 md:bottom-5 right-4 z-40 max-w-sm rounded-2xl bg-[#103F35] text-white border border-[#16C784]/45 shadow-2xl px-4 py-3 flex items-center gap-3 animate-pop-in">
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#16C784]/20 text-[#16C784]">
+            <PlayCircle className="w-4 h-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold leading-tight">Want a hands-free demo tour?</p>
+            <p className="text-[11px] text-white/75 mt-0.5 leading-snug">
+              Auto-walks through calendar, maps, booking &amp; audit log.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={startWorkspaceWalkthrough}
+              className="rounded-lg bg-[#16C784] hover:bg-[#13b376] px-2.5 py-1.5 text-[11px] font-bold text-[#103F35] cursor-pointer"
+            >
+              Walk me through
+            </button>
+            <button
+              type="button"
+              aria-label="Skip tutorial"
+              onClick={() => {
+                setShowTourPrompt(false);
+                markTourDismissed();
+              }}
+              className="rounded-lg bg-white/10 hover:bg-white/20 p-1.5 text-white/80 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Animated Hands-Free Guided Walkthrough */}
+      <DemoWalkthrough
+        open={walkthroughOpen}
+        steps={workspaceTourSteps}
+        autoPlayDefault
+        completeLabel="Done · Explore Freely"
+        onClose={handleCloseWalkthrough}
+      />
     </div>
   );
 }

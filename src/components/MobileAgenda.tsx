@@ -74,7 +74,10 @@ export function MobileAgenda({
   );
 
   return (
-    <div className="md:hidden flex-1 overflow-y-auto px-3.5 pt-3 pb-24 space-y-4 bg-[#EFFAF4]/60">
+    <div
+      data-tour="mobile-agenda"
+      className="md:hidden flex-1 overflow-y-auto px-3.5 pt-3 pb-24 space-y-4 bg-[#EFFAF4]/60"
+    >
       {/* Thumb-friendly 7-Day Calendar Strip */}
       <div className="grid grid-cols-7 gap-1 rounded-2xl bg-white border border-[#D6EDE3] p-1.5 shadow-xs">
         {weekDays.map((day) => {

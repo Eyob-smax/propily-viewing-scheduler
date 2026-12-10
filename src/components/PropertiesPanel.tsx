@@ -48,7 +48,7 @@ export function PropertiesPanel({
   );
 
   return (
-    <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#EFFAF4]/60">
+    <div data-tour="portfolio-view" className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#EFFAF4]/60">
       <div className="max-w-7xl mx-auto space-y-5">
         {/* Top KPI Strip */}
         <div className="flex flex-wrap items-center justify-between gap-3">

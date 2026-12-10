@@ -14,12 +14,14 @@ import {
   Info,
   Lock,
   MapPin,
+  PlayCircle,
   Radio,
   ShieldCheck,
   Sparkles,
   Users,
   X,
 } from 'lucide-react';
+import { DemoWalkthrough, type WalkthroughStep } from '@/components/DemoWalkthrough';
 import { PropilyLogo } from '@/components/PropilyLogo';
 import { getLondonNowInfo } from '@/lib/calendar-dates';
 import {
@@ -29,6 +31,7 @@ import {
   type SessionUser,
   type UserRole,
 } from '@/lib/client-api';
+import { markTourDismissed, scheduleWorkspaceTourContinuation } from '@/lib/tour-state';
 
 interface DemoAccountsResponse {
   accounts: DemoAccount[];
@@ -82,6 +85,7 @@ export function LoginView() {
   const [demoTrayOpen, setDemoTrayOpen] = useState(true);
   const [guideOpen, setGuideOpen] = useState(false);
   const [selectedAgencySlug, setSelectedAgencySlug] = useState<string>('all');
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
   const [ukClock, setUkClock] = useState<{ timeLabel: string; offsetName: string } | null>(null);
 
   useEffect(() => {
@@ -194,6 +198,71 @@ export function LoginView() {
   function handleFormSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     void performLogin(email.trim(), password);
+  }
+
+  const preferredDemoAdmin = useMemo(() => {
+    return (
+      accounts.find((a) => a.agencySlug === 'kensington-co' && a.role === 'agency_admin') ??
+      accounts.find((a) => a.role === 'agency_admin') ??
+      accounts[0] ??
+      null
+    );
+  }, [accounts]);
+
+  const loginTourSteps = useMemo<WalkthroughStep[]>(
+    () => [
+      {
+        id: 'login-demo-accounts',
+        badge: 'Step 1 · Multi-Agency Access',
+        title: 'One-Click Demo Sandbox Accounts',
+        description:
+          'All 8 synthetic roles across Kensington & Co and Camden Estates are listed right here. Clicking any row auto-fills both email and password—watch Olivia Hart (Agency Admin) fill automatically now.',
+        tip: '2 isolated agencies · Admin, Agent & Landlord roles enforced in SQL',
+        selector: '[data-tour="login-demo-accounts"]',
+        durationMs: 4400,
+        pointerMotion: 'pulse',
+        pointerAnchor: 'center',
+        onEnter: () => {
+          setDemoTrayOpen(true);
+          setSelectedAgencySlug('all');
+        },
+        onMidStep: () => {
+          if (preferredDemoAdmin) {
+            fillDemoAccount(preferredDemoAdmin, false);
+          }
+        },
+      },
+      {
+        id: 'login-form',
+        badge: 'Step 2 · Instant Hands-Free Entry',
+        title: 'Signing In Automatically to Live Diary',
+        description:
+          'Credentials are filled with zero copy-pasting. Continuing now signs into Kensington & Co with an HTTP-only JWT cookie and launches the live workspace walkthrough.',
+        tip: 'Next: Live Week Calendar, Drag-to-Expand, 3-Mode London Map & Smart Suggest',
+        selector: '[data-tour="login-form"]',
+        durationMs: 3600,
+        pointerMotion: 'pulse',
+        pointerAnchor: 'bottom',
+        onEnter: () => {
+          if (preferredDemoAdmin) {
+            fillDemoAccount(preferredDemoAdmin, false);
+          }
+        },
+      },
+    ],
+    [preferredDemoAdmin, demoPassword],
+  );
+
+  function handleLoginWalkthroughClose(reason: 'skip' | 'complete') {
+    setWalkthroughOpen(false);
+    if (reason === 'skip') {
+      markTourDismissed();
+      return;
+    }
+    if (preferredDemoAdmin) {
+      scheduleWorkspaceTourContinuation();
+      void performLogin(preferredDemoAdmin.email, demoPassword);
+    }
   }
 
   return (
@@ -327,10 +396,30 @@ export function LoginView() {
       </aside>
 
       {/* Right Sign-In Surface — Sign-in form + all demo accounts click-to-autofill */}
-      <main className="flex-1 flex flex-col items-center justify-center px-4 py-7 sm:px-8 lg:px-12">
+      <main className="flex-1 flex flex-col items-center justify-center px-4 py-6 sm:px-8 lg:px-12">
         <div className="w-full max-w-[500px] space-y-4">
+          {/* Top Guided Tour Bar */}
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#4A625B]">
+              <Sparkles className="w-3.5 h-3.5 text-[#0EA56B]" />
+              First time testing?
+            </span>
+            <button
+              type="button"
+              onClick={() => setWalkthroughOpen(true)}
+              disabled={loadingDemo}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#103F35] hover:bg-[#0B2E27] text-white px-3.5 py-1.5 text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50"
+            >
+              <PlayCircle className="w-3.5 h-3.5 text-[#16C784]" />
+              <span>Walk me through</span>
+            </button>
+          </div>
+
           {/* Primary Sign-In Card */}
-          <div className="rounded-3xl bg-white border border-[#D6EDE3] p-6 sm:p-7 shadow-[0_12px_40px_-18px_rgba(16,63,53,0.16)]">
+          <div
+            data-tour="login-form"
+            className="rounded-3xl bg-white border border-[#D6EDE3] p-6 sm:p-7 shadow-[0_12px_40px_-18px_rgba(16,63,53,0.16)]"
+          >
             <div className="flex items-start justify-between gap-3 mb-5">
               <div>
                 <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[#103F35]">
@@ -452,7 +541,10 @@ export function LoginView() {
           </div>
 
           {/* All Demo Accounts Click-to-Autofill Tray (Open by default, still minimizable) */}
-          <div className="rounded-2xl bg-white/90 backdrop-blur-xs border border-[#D6EDE3] overflow-hidden transition-all shadow-xs">
+          <div
+            data-tour="login-demo-accounts"
+            className="rounded-2xl bg-white/90 backdrop-blur-xs border border-[#D6EDE3] overflow-hidden transition-all shadow-xs"
+          >
             <button
               type="button"
               onClick={() => setDemoTrayOpen((v) => !v)}
@@ -630,6 +722,14 @@ export function LoginView() {
           </div>
         </div>
       </main>
+
+      <DemoWalkthrough
+        open={walkthroughOpen}
+        steps={loginTourSteps}
+        autoPlayDefault
+        completeLabel="Sign In & Continue Tour"
+        onClose={handleLoginWalkthroughClose}
+      />
     </div>
   );
 }

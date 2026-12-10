@@ -353,8 +353,16 @@ export function CalendarGrid({
 
   const activeRangePreview = dragSelect?.didDrag ? computeSelectionRange(dragSelect) : null;
 
+  const firstEditableViewingId = useMemo(
+    () => viewings.find((v) => v.status !== 'cancelled')?.id ?? null,
+    [viewings],
+  );
+
   return (
-    <div className="hidden md:flex flex-col flex-1 min-w-0 h-full bg-white overflow-hidden select-none">
+    <div
+      data-tour="calendar-grid"
+      className="hidden md:flex flex-col flex-1 min-w-0 h-full bg-white overflow-hidden select-none"
+    >
       {/* Sticky Day Column Headers */}
       <div
         className="grid shrink-0 border-b border-[#D6EDE3] bg-[#FAFDFA]"
@@ -671,6 +679,7 @@ export function CalendarGrid({
                 return (
                   <div
                     key={v.id}
+                    data-tour={v.id === firstEditableViewingId ? 'calendar-card' : undefined}
                     role="button"
                     tabIndex={0}
                     draggable={draggable && !isResizingThis}

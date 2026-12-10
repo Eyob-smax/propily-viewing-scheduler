@@ -88,6 +88,7 @@ export function SmartSuggestionsModal({
       onClick={onClose}
     >
       <div
+        data-tour="smart-suggest-modal"
         onClick={(e) => e.stopPropagation()}
         className="w-full sm:max-w-5xl rounded-t-3xl sm:rounded-3xl bg-white border border-[#D6EDE3] shadow-2xl max-h-[92vh] flex flex-col overflow-hidden animate-pop-in"
       >

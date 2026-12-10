@@ -47,6 +47,7 @@ interface DailyRouteMapPanelProps {
   selectedDate: string;
   viewings: ViewingDto[];
   selectedViewingId?: string;
+  forcedMapMode?: MapVisualMode | null;
   onSelectViewing: (viewing: ViewingDto) => void;
   onClose: () => void;
 }
@@ -100,6 +101,7 @@ export function DailyRouteMapPanel({
   selectedDate,
   viewings,
   selectedViewingId,
+  forcedMapMode,
   onSelectViewing,
   onClose,
 }: DailyRouteMapPanelProps) {
@@ -114,6 +116,12 @@ export function DailyRouteMapPanel({
   const [mapMode, setMapMode] = useState<MapVisualMode>('light');
   const mapModeRef = useRef<MapVisualMode>('light');
   mapModeRef.current = mapMode;
+
+  useEffect(() => {
+    if (forcedMapMode) {
+      setMapMode(forcedMapMode);
+    }
+  }, [forcedMapMode]);
 
   const [mapReady, setMapReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -282,7 +290,10 @@ export function DailyRouteMapPanel({
   );
 
   return (
-    <aside className="hidden md:flex flex-col w-[330px] xl:w-[370px] shrink-0 h-full bg-white border-l border-[#D6EDE3] animate-drawer-right">
+    <aside
+      data-tour="route-map-panel"
+      className="hidden md:flex flex-col w-[330px] xl:w-[370px] shrink-0 h-full bg-white border-l border-[#D6EDE3] animate-drawer-right"
+    >
       {/* Header */}
       <div className="px-4 py-3 border-b border-[#E7F3ED] flex items-center justify-between gap-2">
         <div className="min-w-0">

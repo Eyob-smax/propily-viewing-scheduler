@@ -144,6 +144,7 @@ export function BookViewingModal({
       onClick={onClose}
     >
       <div
+        data-tour="book-viewing-modal"
         onClick={(e) => e.stopPropagation()}
         className="w-full sm:max-w-[460px] h-[90vh] sm:h-full rounded-t-3xl sm:rounded-none bg-white border-t sm:border-t-0 sm:border-l border-[#D6EDE3] shadow-2xl flex flex-col overflow-hidden animate-sheet-up sm:animate-drawer-right"
       >

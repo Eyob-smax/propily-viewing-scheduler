@@ -344,7 +344,7 @@ export function Sidebar({
             </button>
 
             {/* Discreet UK Clock-Change Verification Pills */}
-            <div className="pt-2 border-t border-[#E7F3ED] space-y-1.5">
+            <div data-tour="sidebar-dst" className="pt-2 border-t border-[#E7F3ED] space-y-1.5">
               <p className="px-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#4A625B]/80 flex items-center gap-1">
                 <Clock className="w-3 h-3 text-[#0EA56B]" />
                 UK Clock Change
@@ -385,7 +385,10 @@ export function Sidebar({
       </div>
 
       {/* Footer: Current User + Minimizable In-App Quick Role Switcher */}
-      <div className="p-3 border-t border-[#D6EDE3] bg-white/80 space-y-2">
+      <div
+        data-tour="sidebar-switcher"
+        className="p-3 border-t border-[#D6EDE3] bg-white/80 space-y-2"
+      >
         {switcherOpen && demoAccounts.length > 0 && (
           <div className="rounded-xl border border-[#D6EDE3] bg-white p-2 shadow-lg space-y-1 max-h-56 overflow-y-auto animate-fade-in">
             <div className="px-2 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#4A625B]">
