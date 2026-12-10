@@ -1,6 +1,14 @@
 import type maplibregl from 'maplibre-gl';
 
-export type MapVisualMode = 'map' | 'satellite';
+export type MapVisualMode = 'light' | 'streets' | 'satellite';
+
+export const ESRI_LIGHT_BASE_TILES = [
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+];
+
+export const ESRI_LIGHT_LABELS_TILES = [
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+];
 
 export const ESRI_MAP_TILES = [
   'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
@@ -14,7 +22,9 @@ export const ESRI_LABELS_TILES = [
   'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
 ];
 
-const MAP_LAYER_ID = 'propily-map-layer';
+const LIGHT_BASE_LAYER_ID = 'propily-light-base-layer';
+const LIGHT_LABELS_LAYER_ID = 'propily-light-labels-layer';
+const STREETS_LAYER_ID = 'propily-map-layer';
 const SAT_LAYER_ID = 'propily-satellite-layer';
 const SAT_LABELS_LAYER_ID = 'propily-satellite-labels-layer';
 
@@ -36,17 +46,30 @@ export function isWebglAvailable(): boolean {
 }
 
 /**
- * Inline MapLibre v8 raster hybrid style using zero-API-key Esri map & imagery layers.
- * style.load fires synchronously, tiles load in 1 HTTP hop, and Map <-> Satellite switching
- * toggles layer visibility without dropping markers or GeoJSON routes.
+ * Inline MapLibre v8 multi-mode hybrid style:
+ * - 'light': Spotter-style clean monochrome light canvas + reference labels (default)
+ * - 'streets': Detailed London street & park topography
+ * - 'satellite': High-resolution Esri aerial imagery + place labels
  */
 export function buildHybridMapStyle(
-  initialMode: MapVisualMode = 'map',
+  initialMode: MapVisualMode = 'light',
 ): maplibregl.StyleSpecification {
-  const isSat = initialMode === 'satellite';
   return {
     version: 8,
     sources: {
+      'esri-light-base': {
+        type: 'raster',
+        tiles: ESRI_LIGHT_BASE_TILES,
+        tileSize: 256,
+        maxzoom: 16,
+        attribution: '© Esri, HERE, Garmin, OpenStreetMap',
+      },
+      'esri-light-labels': {
+        type: 'raster',
+        tiles: ESRI_LIGHT_LABELS_TILES,
+        tileSize: 256,
+        maxzoom: 16,
+      },
       'esri-map': {
         type: 'raster',
         tiles: ESRI_MAP_TILES,
@@ -75,16 +98,28 @@ export function buildHybridMapStyle(
         paint: { 'background-color': '#EFFAF4' },
       },
       {
-        id: MAP_LAYER_ID,
+        id: LIGHT_BASE_LAYER_ID,
+        type: 'raster',
+        source: 'esri-light-base',
+        layout: { visibility: initialMode === 'light' ? 'visible' : 'none' },
+      },
+      {
+        id: LIGHT_LABELS_LAYER_ID,
+        type: 'raster',
+        source: 'esri-light-labels',
+        layout: { visibility: initialMode === 'light' ? 'visible' : 'none' },
+      },
+      {
+        id: STREETS_LAYER_ID,
         type: 'raster',
         source: 'esri-map',
-        layout: { visibility: isSat ? 'none' : 'visible' },
+        layout: { visibility: initialMode === 'streets' ? 'visible' : 'none' },
       },
       {
         id: SAT_LAYER_ID,
         type: 'raster',
         source: 'esri-satellite',
-        layout: { visibility: isSat ? 'visible' : 'none' },
+        layout: { visibility: initialMode === 'satellite' ? 'visible' : 'none' },
         paint: {
           'raster-saturation': -0.15,
           'raster-contrast': 0.05,
@@ -94,7 +129,7 @@ export function buildHybridMapStyle(
         id: SAT_LABELS_LAYER_ID,
         type: 'raster',
         source: 'esri-labels',
-        layout: { visibility: isSat ? 'visible' : 'none' },
+        layout: { visibility: initialMode === 'satellite' ? 'visible' : 'none' },
         paint: {
           'raster-opacity': 0.92,
         },
@@ -104,18 +139,26 @@ export function buildHybridMapStyle(
 }
 
 /**
- * Switches between Normal Map and Hybrid Satellite (imagery + place labels),
- * updating GeoJSON route casing/line contrast automatically.
+ * Switches cleanly between Light (Spotter monochrome), Streets, and Hybrid Satellite
+ * without recreating the map or losing markers and GeoJSON routes.
  */
 export function applyHybridMapMode(
   map: maplibregl.Map,
   mode: MapVisualMode,
   routeLayerIds?: { casingId?: string; lineId?: string },
 ): void {
+  const isLight = mode === 'light';
+  const isStreets = mode === 'streets';
   const isSat = mode === 'satellite';
 
-  if (map.getLayer(MAP_LAYER_ID)) {
-    map.setLayoutProperty(MAP_LAYER_ID, 'visibility', isSat ? 'none' : 'visible');
+  if (map.getLayer(LIGHT_BASE_LAYER_ID)) {
+    map.setLayoutProperty(LIGHT_BASE_LAYER_ID, 'visibility', isLight ? 'visible' : 'none');
+  }
+  if (map.getLayer(LIGHT_LABELS_LAYER_ID)) {
+    map.setLayoutProperty(LIGHT_LABELS_LAYER_ID, 'visibility', isLight ? 'visible' : 'none');
+  }
+  if (map.getLayer(STREETS_LAYER_ID)) {
+    map.setLayoutProperty(STREETS_LAYER_ID, 'visibility', isStreets ? 'visible' : 'none');
   }
   if (map.getLayer(SAT_LAYER_ID)) {
     map.setLayoutProperty(SAT_LAYER_ID, 'visibility', isSat ? 'visible' : 'none');
@@ -145,7 +188,7 @@ export function addRouteLayers(
   sourceId: string,
   casingLayerId: string,
   lineLayerId: string,
-  initialMode: MapVisualMode = 'map',
+  initialMode: MapVisualMode = 'light',
 ): void {
   const isSat = initialMode === 'satellite';
 

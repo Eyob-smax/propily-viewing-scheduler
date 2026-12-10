@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapModeToggle } from '@/components/MapModeToggle';
 import {
   ESRI_LABELS_TILES,
+  ESRI_LIGHT_BASE_TILES,
+  ESRI_LIGHT_LABELS_TILES,
   ESRI_MAP_TILES,
   ESRI_SATELLITE_TILES,
   type MapVisualMode,
@@ -108,8 +110,9 @@ export function FallbackTileMap({
   }, []);
 
   const layout = useMemo(() => {
-    const { zoom, centerLat, centerLng } = chooseFitZoom(pins, size.width, size.height);
-    const centerWorld = lngLatToWorldPx(centerLng, centerLat, zoom);
+    const fitted = chooseFitZoom(pins, size.width, size.height);
+    const zoom = mode === 'light' ? Math.min(fitted.zoom, 16) : fitted.zoom;
+    const centerWorld = lngLatToWorldPx(fitted.centerLng, fitted.centerLat, zoom);
     const topLeftWorldX = centerWorld.x - size.width / 2;
     const topLeftWorldY = centerWorld.y - size.height / 2;
 
@@ -144,7 +147,7 @@ export function FallbackTileMap({
     });
 
     return { zoom, tiles, projectedPins };
-  }, [pins, size.width, size.height]);
+  }, [mode, pins, size.width, size.height]);
 
   const isSat = mode === 'satellite';
   const linePoints = layout.projectedPins.map((p) => `${p.left},${p.top}`).join(' ');
@@ -154,18 +157,17 @@ export function FallbackTileMap({
       {/* Slippy Tile Grid (100% 2D HTML/CSS, zero WebGL required) */}
       <div className="absolute inset-0 pointer-events-none">
         {layout.tiles.map((t) => {
-          const mapUrl = (ESRI_MAP_TILES[0] ?? '')
-            .replace('{z}', String(layout.zoom))
-            .replace('{x}', String(t.x))
-            .replace('{y}', String(t.y));
-          const satUrl = (ESRI_SATELLITE_TILES[0] ?? '')
-            .replace('{z}', String(layout.zoom))
-            .replace('{x}', String(t.x))
-            .replace('{y}', String(t.y));
-          const labelsUrl = (ESRI_LABELS_TILES[0] ?? '')
-            .replace('{z}', String(layout.zoom))
-            .replace('{x}', String(t.x))
-            .replace('{y}', String(t.y));
+          const fill = (tpl: string) =>
+            tpl
+              .replace('{z}', String(layout.zoom))
+              .replace('{x}', String(t.x))
+              .replace('{y}', String(t.y));
+
+          const lightBaseUrl = fill(ESRI_LIGHT_BASE_TILES[0] ?? '');
+          const lightLabelsUrl = fill(ESRI_LIGHT_LABELS_TILES[0] ?? '');
+          const streetsUrl = fill(ESRI_MAP_TILES[0] ?? '');
+          const satUrl = fill(ESRI_SATELLITE_TILES[0] ?? '');
+          const satLabelsUrl = fill(ESRI_LABELS_TILES[0] ?? '');
 
           return (
             <div
@@ -178,11 +180,32 @@ export function FallbackTileMap({
                 height: `${TILE_SIZE}px`,
               }}
             >
-              {!isSat ? (
+              {mode === 'light' ? (
+                <>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    key={lightBaseUrl}
+                    src={lightBaseUrl}
+                    alt=""
+                    width={TILE_SIZE}
+                    height={TILE_SIZE}
+                    className="block w-full h-full object-cover"
+                  />
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    key={lightLabelsUrl}
+                    src={lightLabelsUrl}
+                    alt=""
+                    width={TILE_SIZE}
+                    height={TILE_SIZE}
+                    className="absolute inset-0 block w-full h-full object-cover"
+                  />
+                </>
+              ) : mode === 'streets' ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  key={mapUrl}
-                  src={mapUrl}
+                  key={streetsUrl}
+                  src={streetsUrl}
                   alt=""
                   width={TILE_SIZE}
                   height={TILE_SIZE}
@@ -202,8 +225,8 @@ export function FallbackTileMap({
                   />
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    key={labelsUrl}
-                    src={labelsUrl}
+                    key={satLabelsUrl}
+                    src={satLabelsUrl}
                     alt=""
                     width={TILE_SIZE}
                     height={TILE_SIZE}
@@ -294,7 +317,7 @@ export function FallbackTileMap({
         </div>
       )}
 
-      {/* Map / Satellite Toggle */}
+      {/* Light / Streets / Satellite Toggle */}
       <div
         className={`absolute z-20 ${
           togglePosition === 'bottom-left' ? 'bottom-2.5 left-2.5' : 'top-3 right-3'

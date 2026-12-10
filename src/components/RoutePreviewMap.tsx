@@ -110,8 +110,8 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
     suggestion.targetStop.lat,
   ]);
 
-  const [mapMode, setMapMode] = useState<MapVisualMode>('map');
-  const mapModeRef = useRef<MapVisualMode>('map');
+  const [mapMode, setMapMode] = useState<MapVisualMode>('light');
+  const mapModeRef = useRef<MapVisualMode>('light');
   mapModeRef.current = mapMode;
 
   const [mapReady, setMapReady] = useState(false);
@@ -130,7 +130,7 @@ export function RoutePreviewMap({ suggestion }: RoutePreviewMapProps) {
     try {
       map = new maplibregl.Map({
         container,
-        style: buildHybridMapStyle('map'),
+        style: buildHybridMapStyle('light'),
         center: initialCenterRef.current,
         zoom: 12.4,
         minZoom: 9,

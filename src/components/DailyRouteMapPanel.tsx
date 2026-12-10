@@ -111,8 +111,8 @@ export function DailyRouteMapPanel({
   const onSelectRef = useRef(onSelectViewing);
   onSelectRef.current = onSelectViewing;
 
-  const [mapMode, setMapMode] = useState<MapVisualMode>('map');
-  const mapModeRef = useRef<MapVisualMode>('map');
+  const [mapMode, setMapMode] = useState<MapVisualMode>('light');
+  const mapModeRef = useRef<MapVisualMode>('light');
   mapModeRef.current = mapMode;
 
   const [mapReady, setMapReady] = useState(false);
@@ -165,7 +165,7 @@ export function DailyRouteMapPanel({
     try {
       map = new maplibregl.Map({
         container,
-        style: buildHybridMapStyle('map'),
+        style: buildHybridMapStyle('light'),
         center: DEFAULT_LONDON_CENTER,
         zoom: 11.4,
         minZoom: 9,

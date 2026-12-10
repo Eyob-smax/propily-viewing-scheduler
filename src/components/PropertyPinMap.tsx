@@ -24,7 +24,7 @@ interface PropertyPinMapProps {
 export function PropertyPinMap({ lat, lng, postcode, heightClass = 'h-48' }: PropertyPinMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const [mapMode, setMapMode] = useState<MapVisualMode>('map');
+  const [mapMode, setMapMode] = useState<MapVisualMode>('light');
   const [mapReady, setMapReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
 
@@ -41,7 +41,7 @@ export function PropertyPinMap({ lat, lng, postcode, heightClass = 'h-48' }: Pro
     try {
       map = new maplibregl.Map({
         container,
-        style: buildHybridMapStyle('map'),
+        style: buildHybridMapStyle('light'),
         center: [lng, lat],
         zoom: 14.5,
         minZoom: 11,

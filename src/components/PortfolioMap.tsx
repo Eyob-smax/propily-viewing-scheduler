@@ -33,7 +33,7 @@ export function PortfolioMap({
   const onSelectRef = useRef(onSelectProperty);
   onSelectRef.current = onSelectProperty;
 
-  const [mapMode, setMapMode] = useState<MapVisualMode>('map');
+  const [mapMode, setMapMode] = useState<MapVisualMode>('light');
   const [mapReady, setMapReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
 
@@ -50,7 +50,7 @@ export function PortfolioMap({
     try {
       map = new maplibregl.Map({
         container,
-        style: buildHybridMapStyle('map'),
+        style: buildHybridMapStyle('light'),
         center: DEFAULT_LONDON_CENTER,
         zoom: 11.8,
         minZoom: 9,
