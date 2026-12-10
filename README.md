@@ -29,9 +29,11 @@ Running **`postgres:16-alpine` + Next.js 15 (2 containers)** gives us a ~5-secon
 
 ---
 
-## Demo Logins (1-Click on `/login`)
+## Demo Logins (Click-to-Autofill & Hands-Free Walkthrough on `/login`)
 
-All seeded accounts share the synthetic demo password: **`PropilyDemo2026!`**
+All 8 seeded sandbox accounts across both agencies are listed immediately on `/login`—click any row to auto-fill both email and password into the form (zero copy-pasting) or press **Sign in** for 1-click entry. You can also click **Walk me through** at the top of `/login` or the workspace top bar to launch an animated, hands-free tour across every page and feature.
+
+Shared synthetic demo password: **`PropilyDemo2026!`**
 
 | Agency              | Name             | Role           | Access Scope                                | Email                                  |
 | :------------------ | :--------------- | :------------- | :------------------------------------------ | :------------------------------------- |
@@ -71,8 +73,9 @@ flowchart LR
 | **Three Roles**                     | `agency_admin` (full agency + audit log), `agent` (own diary only), `landlord` (read-only own properties).                                                                                                                                                                                                                                                                    |
 | **The Data Peek**                   | Every multi-tenant table enforces `FORCE ROW LEVEL SECURITY` (`agency_id = app_agency_id()`). Cross-agency IDs return `404` via API and `0` rows directly in SQL.                                                                                                                                                                                                             |
 | **The Double Click**                | Two `EXCLUDE USING gist` constraints prevent overlapping property or agent slots (`WHERE status <> 'cancelled'`), paired with sorted `pg_advisory_xact_lock` so 20 simultaneous requests produce 1 winner (`201`) and 19 `409 Conflict`s.                                                                                                                                     |
-| **Live Multi-Window Calendar**      | Interactive Day & Week views with drag-and-drop rescheduling, live UK time line, and `/api/events` SSE (backed by Postgres `LISTEN/NOTIFY`) showing an animated sync glow across screens—strictly filtered by `agencyId`, `role`, and `userId`.                                                                                                                               |
+| **Live Multi-Window Calendar**      | Interactive Day & Week views with drag-and-drop rescheduling, **drag-to-expand viewing duration** (`15m`–`4h` on cards, empty-slot range drag, and book/edit sliders), live UK time line, and `/api/events` SSE (backed by Postgres `LISTEN/NOTIFY`) showing an animated sync glow across screens—strictly filtered by `agencyId`, `role`, and `userId`.                      |
 | **Smart Suggestions + Hybrid Maps** | Ranks top 3 slots by agent working hours, 30-min fit, and Haversine road-adjusted travel buffers, paired with interactive London maps (**Light** (Spotter monochrome default), **Streets**, and **Hybrid Satellite** via zero-key Esri layers + automatic 2D non-WebGL fallback) across the Calendar Route View, Smart Suggestions Studio, Portfolio tab, and Applicant Pass. |
+| **Animated Hands-Free Walkthrough** | Click **Walk me through** at the top of `/login` or the workspace header to auto-demo demo-account autofill, sign-in, calendar drag/expand, 3-mode maps, Smart Suggestions, booking, Applicant Pass, Portfolio, and Audit Log without touching the page—instantly pausable or skippable (`Esc`).                                                                              |
 | **The Clock Change (UK DST)**       | All instants stored as `TIMESTAMPTZ` (UTC) and projected via Luxon `Europe/London` (`en-GB`). Tested across `2026-03-29` (23h `GMT→BST`) and `2026-10-25` (25h `BST→GMT`); non-existent `01:30` spring gap returns `400`.                                                                                                                                                     |
 | **The Stolen Link**                 | 32-byte random tokens stored only as SHA-256 hashes; scoped via `SECURITY DEFINER` RPCs to `confirm`, `reschedule`, or `cancel` that single viewing. Tampered (`404`), revoked (`410`), and expired (`410`) links fail safely.                                                                                                                                                |
 | **Small Screen**                    | Thumb-first `375px` mobile agenda with a Next Viewing hero card, travel-gap connectors, 1-tap Call/Maps links, slide-over drawers, and a floating bottom dock.                                                                                                                                                                                                                |
@@ -98,6 +101,7 @@ Includes:
 - **Magic-link security test** (tampered, rotated/revoked, expired, post-cancel)
 - **UK DST clock-change test** (`2026-03-29` and `2026-10-25`)
 - **Live SSE `LISTEN/NOTIFY` & tenant-filtering tests** (staff + magic-link broadcasts)
+- **Variable duration & expansion conflict test** (60m booking, 90m resize, duration preserved on move, `409` on overlapping expansion via GiST)
 - **Smart suggestions & calendar-date unit tests**
 - Self-hosted variable **Outfit** & **JetBrains Mono** fonts in `public/fonts/` (zero external CDN required for Docker builds)
 
@@ -115,4 +119,4 @@ See [docs/WHAT_BROKE_AND_WHY.md](docs/WHAT_BROKE_AND_WHY.md) for detailed post-m
 1. PostgreSQL `40P01` deadlocks under 20-way concurrent GiST exclusion checks
 2. Node `en-US` vs `en-GB` `BST`/`GMT+1` formatting on UK DST transition days
 3. Cross-agent diary privacy vs. property occupancy in Smart Suggestions
-4. Local `5432` port collisions and MapLibre worker bundling in Next.js standalone
+4. Offline Docker font timeouts, map tile/WebGL regressions, and local `5432` port collisions
