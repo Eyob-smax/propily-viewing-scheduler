@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOOKABLE_TIME_OPTIONS,
+  buildEndTimeOptions,
+  buildStartTimeOptions,
   computeOverlappingLanes,
   formatAuditTimestamp,
+  formatDurationLabel,
   formatWeekRangeHeading,
   getMonthGridDays,
+  getViewingDurationMinutes,
   getWeekDays,
   getWeekUtcRange,
+  minutesToTimeString,
   shiftLocalDate,
 } from '@/lib/calendar-dates';
 
@@ -68,5 +73,37 @@ describe('Europe/London calendar date helpers', () => {
 
     expect(formatWeekRangeHeading('2026-12-07', '2026-12-13')).toBe('7 – 13 Dec 2026');
     expect(formatWeekRangeHeading('2026-03-30', '2026-04-05')).toBe('30 Mar – 5 Apr 2026');
+  });
+
+  it('computes duration labels, end-time options, and dragged start-time options accurately', () => {
+    expect(minutesToTimeString(570)).toBe('09:30');
+    expect(minutesToTimeString(1140)).toBe('19:00');
+    expect(formatDurationLabel(15)).toBe('15m');
+    expect(formatDurationLabel(60)).toBe('1h');
+    expect(formatDurationLabel(90)).toBe('1h 30m');
+
+    expect(getViewingDurationMinutes('2026-06-15T09:00:00.000Z', '2026-06-15T10:30:00.000Z')).toBe(
+      90,
+    );
+    // Across UK spring-forward gap (00:30 GMT -> 02:30 BST = 60 elapsed minutes, not 120)
+    expect(getViewingDurationMinutes('2026-03-29T00:30:00.000Z', '2026-03-29T01:30:00.000Z')).toBe(
+      60,
+    );
+
+    const endOpts = buildEndTimeOptions('17:30');
+    expect(endOpts.map((o) => o.time)).toEqual([
+      '17:45',
+      '18:00',
+      '18:15',
+      '18:30',
+      '18:45',
+      '19:00',
+    ]);
+    expect(endOpts[0]?.label).toBe('17:45 (15m)');
+    expect(endOpts[endOpts.length - 1]?.label).toBe('19:00 (1h 30m)');
+
+    const draggedStarts = buildStartTimeOptions('08:15');
+    expect(draggedStarts[0]).toBe('08:15');
+    expect(draggedStarts).toContain('08:30');
   });
 });

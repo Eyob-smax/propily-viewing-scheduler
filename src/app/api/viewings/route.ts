@@ -36,6 +36,11 @@ const CreateViewingSchema = z
       .string()
       .regex(/^\d{2}:\d{2}$/)
       .optional(),
+    localEndTime: z
+      .string()
+      .regex(/^\d{2}:\d{2}$/)
+      .optional(),
+    durationMinutes: z.number().int().min(15).max(240).optional(),
   })
   .refine((data) => Boolean(data.startsAt) || Boolean(data.localDate && data.localStartTime), {
     message: 'Provide either startsAt or localDate + localStartTime.',
@@ -156,12 +161,18 @@ export async function POST(request: Request) {
         body.localStartTime,
         auth.session.agencyTimezone,
       );
-      endsAt = addMinutesUtc(startsAt, VIEWING_DURATION_MINUTES);
+      if (body.durationMinutes !== undefined) {
+        endsAt = addMinutesUtc(startsAt, body.durationMinutes);
+      } else if (body.localEndTime) {
+        endsAt = localWallTimeToUtc(body.localDate, body.localEndTime, auth.session.agencyTimezone);
+      } else {
+        endsAt = addMinutesUtc(startsAt, VIEWING_DURATION_MINUTES);
+      }
     } else {
       startsAt = new Date(body.startsAt!);
       endsAt = body.endsAt
         ? new Date(body.endsAt)
-        : addMinutesUtc(startsAt, VIEWING_DURATION_MINUTES);
+        : addMinutesUtc(startsAt, body.durationMinutes ?? VIEWING_DURATION_MINUTES);
     }
   } catch (err) {
     if (err instanceof InvalidLocalTimeError) {
@@ -170,8 +181,19 @@ export async function POST(request: Request) {
     throw err;
   }
 
-  if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
-    return jsonError(400, 'INVALID_SLOT', 'Viewing end time must be after start time.');
+  const durationMins = (endsAt.getTime() - startsAt.getTime()) / 60_000;
+  if (
+    Number.isNaN(startsAt.getTime()) ||
+    Number.isNaN(endsAt.getTime()) ||
+    endsAt <= startsAt ||
+    durationMins < 15 ||
+    durationMins > 240
+  ) {
+    return jsonError(
+      400,
+      'INVALID_SLOT',
+      'Viewing duration must be between 15 minutes and 4 hours.',
+    );
   }
 
   const origin = new URL(request.url).origin;

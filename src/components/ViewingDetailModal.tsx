@@ -20,7 +20,15 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { BOOKABLE_TIME_OPTIONS, formatHumanDate } from '@/lib/calendar-dates';
+import { DurationExpandControl } from '@/components/DurationExpandControl';
+import {
+  buildStartTimeOptions,
+  CALENDAR_END_HOUR,
+  formatDurationLabel,
+  formatHumanDate,
+  getViewingDurationMinutes,
+  timeStringToMinutes,
+} from '@/lib/calendar-dates';
 import {
   ApiClientError,
   apiFetch,
@@ -58,8 +66,9 @@ export function ViewingDetailModal({
   const [editing, setEditing] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [localDate, setLocalDate] = useState(viewing.localDate);
-  const [localStartTime, setLocalStartTime] = useState(
-    BOOKABLE_TIME_OPTIONS.includes(viewing.localStartTime) ? viewing.localStartTime : '10:00',
+  const [localStartTime, setLocalStartTime] = useState(viewing.localStartTime);
+  const [durationMinutes, setDurationMinutes] = useState(() =>
+    getViewingDurationMinutes(viewing.startsAt, viewing.endsAt),
   );
   const [agentId, setAgentId] = useState(viewing.agentId);
   const [notes, setNotes] = useState(viewing.notes);
@@ -69,6 +78,27 @@ export function ViewingDetailModal({
   const [travelWarning, setTravelWarning] = useState<string | null>(null);
   const [magicUrl, setMagicUrl] = useState<string | undefined>(cachedMagicLinkUrl);
   const [copied, setCopied] = useState(false);
+
+  const startTimeOptions = buildStartTimeOptions(localStartTime);
+  const viewDurationMinutes = getViewingDurationMinutes(viewing.startsAt, viewing.endsAt);
+
+  function openEditForm() {
+    setErrorMsg(null);
+    setLocalDate(viewing.localDate);
+    setLocalStartTime(viewing.localStartTime);
+    setDurationMinutes(getViewingDurationMinutes(viewing.startsAt, viewing.endsAt));
+    setAgentId(viewing.agentId);
+    setNotes(viewing.notes);
+    setEditing(true);
+  }
+
+  function handleStartTimeChange(nextStart: string) {
+    setLocalStartTime(nextStart);
+    const maxAllowed = Math.max(15, CALENDAR_END_HOUR * 60 - timeStringToMinutes(nextStart));
+    if (durationMinutes > maxAllowed) {
+      setDurationMinutes(maxAllowed);
+    }
+  }
 
   async function handleConfirm() {
     setErrorMsg(null);
@@ -99,6 +129,7 @@ export function ViewingDetailModal({
           body: JSON.stringify({
             localDate,
             localStartTime,
+            durationMinutes,
             agentId: user.role === 'agency_admin' ? agentId : undefined,
             notes: notes.trim(),
           }),
@@ -204,7 +235,8 @@ export function ViewingDetailModal({
             <span className="inline-flex items-center gap-1.5 font-mono-tabular font-semibold text-[#9BE9CA]">
               <Clock className="w-3.5 h-3.5 text-[#16C784]" />
               {formatHumanDate(viewing.localDate)} · {viewing.localStartTime} –{' '}
-              {viewing.localEndTime} {viewing.offsetName}
+              {viewing.localEndTime} {viewing.offsetName} ·{' '}
+              {formatDurationLabel(viewDurationMinutes)}
             </span>
             <a
               href={`https://www.google.com/maps/search/?api=1&query=${viewing.propertyLat},${viewing.propertyLng}`}
@@ -324,10 +356,10 @@ export function ViewingDetailModal({
                   <select
                     id="move-time"
                     value={localStartTime}
-                    onChange={(e) => setLocalStartTime(e.target.value)}
+                    onChange={(e) => handleStartTimeChange(e.target.value)}
                     className="w-full rounded-xl border border-[#D6EDE3] px-3 py-2 text-xs font-mono-tabular text-[#103F35] outline-none focus:border-[#103F35]"
                   >
-                    {BOOKABLE_TIME_OPTIONS.map((t) => (
+                    {startTimeOptions.map((t) => (
                       <option key={t} value={t}>
                         {t}
                       </option>
@@ -335,6 +367,14 @@ export function ViewingDetailModal({
                   </select>
                 </div>
               </div>
+
+              <DurationExpandControl
+                startTime={localStartTime}
+                durationMinutes={durationMinutes}
+                onChangeDuration={setDurationMinutes}
+                offsetName={viewing.offsetName}
+                disabled={busy}
+              />
 
               {user.role === 'agency_admin' && agents.length > 0 && (
                 <div>
@@ -512,11 +552,11 @@ export function ViewingDetailModal({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => setEditing(true)}
+                  onClick={openEditForm}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#103F35] hover:bg-[#0B2E27] text-white font-semibold text-xs px-4 py-2.5 disabled:opacity-60 cursor-pointer"
                 >
                   <CalendarClock className="w-4 h-4 text-[#16C784]" />
-                  Move Slot
+                  Edit Slot
                 </button>
               )}
             </div>

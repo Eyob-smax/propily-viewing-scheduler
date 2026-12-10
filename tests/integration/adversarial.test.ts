@@ -748,4 +748,98 @@ describe('Adversarial & End-to-End Security Suite', () => {
       unsubscribe();
     }
   });
+
+  it('Variable viewing durations: book expanded slot, resize via PATCH, preserve on move, and block overlapping expansion via GiST', async () => {
+    const admin = await loginAs('olivia.hart@kensington-demo.co.uk');
+
+    // 1. Book a 60-minute viewing (09:00 - 10:00 BST)
+    const createRes = await fetch(`${baseUrl}/api/viewings`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: admin.cookie,
+      },
+      body: JSON.stringify({
+        propertyId: SEED_IDS.properties.southKen,
+        agentId: SEED_IDS.users.kensingtonAgentSarah,
+        localDate: '2026-06-22',
+        localStartTime: '09:00',
+        durationMinutes: 60,
+        applicantName: 'Nadia Khan',
+        applicantEmail: 'nadia@example.co.uk',
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const createdBody = (await createRes.json()) as {
+      viewing: { id: string; localStartTime: string; localEndTime: string };
+    };
+    expect(createdBody.viewing.localStartTime).toBe('09:00');
+    expect(createdBody.viewing.localEndTime).toBe('10:00');
+
+    // 2. Book an adjacent viewing for the same agent/property at 11:00 - 11:30 BST
+    const adjacentRes = await fetch(`${baseUrl}/api/viewings`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: admin.cookie,
+      },
+      body: JSON.stringify({
+        propertyId: SEED_IDS.properties.southKen,
+        agentId: SEED_IDS.users.kensingtonAgentSarah,
+        localDate: '2026-06-22',
+        localStartTime: '11:00',
+        durationMinutes: 30,
+        applicantName: 'Liam Byrne',
+        applicantEmail: 'liam@example.co.uk',
+      }),
+    });
+    expect(adjacentRes.status).toBe(201);
+
+    // 3. Expand first viewing in place to 90 minutes (09:00 - 10:30 BST)
+    const resizeRes = await fetch(`${baseUrl}/api/viewings/${createdBody.viewing.id}`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        cookie: admin.cookie,
+      },
+      body: JSON.stringify({ durationMinutes: 90 }),
+    });
+    expect(resizeRes.status).toBe(200);
+    const resizedBody = (await resizeRes.json()) as {
+      viewing: { localStartTime: string; localEndTime: string };
+    };
+    expect(resizedBody.viewing.localStartTime).toBe('09:00');
+    expect(resizedBody.viewing.localEndTime).toBe('10:30');
+
+    // 4. Attempting to expand into the 11:00 - 11:30 slot (150m -> 11:30) triggers GiST 409 SLOT_CONFLICT
+    const collideExpandRes = await fetch(`${baseUrl}/api/viewings/${createdBody.viewing.id}`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        cookie: admin.cookie,
+      },
+      body: JSON.stringify({ durationMinutes: 150 }),
+    });
+    expect(collideExpandRes.status).toBe(409);
+
+    // 5. Moving the viewing to another day without specifying durationMinutes preserves 90 minutes
+    const moveRes = await fetch(`${baseUrl}/api/viewings/${createdBody.viewing.id}`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        cookie: admin.cookie,
+      },
+      body: JSON.stringify({
+        localDate: '2026-06-23',
+        localStartTime: '14:00',
+      }),
+    });
+    expect(moveRes.status).toBe(200);
+    const movedBody = (await moveRes.json()) as {
+      viewing: { localDate: string; localStartTime: string; localEndTime: string };
+    };
+    expect(movedBody.viewing.localDate).toBe('2026-06-23');
+    expect(movedBody.viewing.localStartTime).toBe('14:00');
+    expect(movedBody.viewing.localEndTime).toBe('15:30');
+  });
 });

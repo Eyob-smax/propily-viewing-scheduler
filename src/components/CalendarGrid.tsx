@@ -1,12 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { GripVertical, MapPin, Plus, Radio, User } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { GripVertical, MapPin, MoveVertical, Plus, Radio, User } from 'lucide-react';
 import {
   CALENDAR_END_HOUR,
   CALENDAR_START_HOUR,
   computeOverlappingLanes,
+  formatDurationLabel,
   getLondonNowInfo,
+  getViewingDurationMinutes,
+  MAX_VIEWING_DURATION_MINUTES,
+  MIN_VIEWING_DURATION_MINUTES,
+  minutesToTimeString,
+  TIME_SNAP_MINUTES,
   timeStringToMinutes,
   type WeekDayInfo,
 } from '@/lib/calendar-dates';
@@ -23,9 +29,31 @@ interface CalendarGridProps {
   highlightedViewingIds: Set<string>;
   movingViewingId: string | null;
   onSelectDate: (date: string) => void;
-  onSlotClick: (localDate: string, localStartTime: string) => void;
+  onSlotClick: (localDate: string, localStartTime: string, durationMinutes?: number) => void;
   onSelectViewing: (viewing: ViewingDto) => void;
   onMoveViewing: (viewingId: string, localDate: string, localStartTime: string) => void;
+  onResizeViewing: (
+    viewingId: string,
+    localDate: string,
+    localStartTime: string,
+    durationMinutes: number,
+  ) => void;
+}
+
+interface ActiveResize {
+  viewing: ViewingDto;
+  startClientY: number;
+  startMins: number;
+  origDuration: number;
+  currentDuration: number;
+}
+
+interface ActiveDragSelect {
+  date: string;
+  startClientY: number;
+  anchorMins: number;
+  currentMins: number;
+  didDrag: boolean;
 }
 
 const HOUR_HEIGHT_PX = 68;
@@ -61,6 +89,28 @@ const CARD_TONE: Record<
   },
 };
 
+function computeSelectionRange(sel: ActiveDragSelect): {
+  startMins: number;
+  endMins: number;
+  durationMins: number;
+} {
+  let startMins = Math.min(sel.anchorMins, sel.currentMins);
+  let endMins = Math.max(sel.anchorMins, sel.currentMins);
+  startMins = Math.max(
+    START_MINUTES,
+    Math.min(END_MINUTES - MIN_VIEWING_DURATION_MINUTES, startMins),
+  );
+  if (endMins <= startMins) {
+    endMins = Math.min(END_MINUTES, startMins + 30);
+  }
+  endMins = Math.min(END_MINUTES, startMins + MAX_VIEWING_DURATION_MINUTES, endMins);
+  return {
+    startMins,
+    endMins,
+    durationMins: Math.max(MIN_VIEWING_DURATION_MINUTES, endMins - startMins),
+  };
+}
+
 export function CalendarGrid({
   mode,
   selectedDate,
@@ -75,10 +125,20 @@ export function CalendarGrid({
   onSlotClick,
   onSelectViewing,
   onMoveViewing,
+  onResizeViewing,
 }: CalendarGridProps) {
   const [nowInfo, setNowInfo] = useState(() => getLondonNowInfo(agencyTimezone));
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ date: string; time: string } | null>(null);
+
+  const [resizing, setResizing] = useState<ActiveResize | null>(null);
+  const resizeRef = useRef<ActiveResize | null>(null);
+
+  const [dragSelect, setDragSelect] = useState<ActiveDragSelect | null>(null);
+  const dragSelectRef = useRef<ActiveDragSelect | null>(null);
+
+  const dayColRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const suppressClickRef = useRef(false);
 
   useEffect(() => {
     setNowInfo(getLondonNowInfo(agencyTimezone));
@@ -108,8 +168,26 @@ export function CalendarGrid({
   const nowTopPx = ((nowInfo.minutesSinceMidnight - START_MINUTES) / 60) * HOUR_HEIGHT_PX;
   const todayVisible = columns.some((c) => c.date === nowInfo.date);
 
-  function handleDragStart(e: React.DragEvent<HTMLButtonElement>, viewing: ViewingDto) {
-    if (!canEdit || viewing.status === 'cancelled') return;
+  function markSuppressClickBrief() {
+    suppressClickRef.current = true;
+    window.setTimeout(() => {
+      suppressClickRef.current = false;
+    }, 120);
+  }
+
+  function handleDragStart(e: React.DragEvent<HTMLDivElement>, viewing: ViewingDto) {
+    const target = e.target as HTMLElement | null;
+    if (
+      !canEdit ||
+      viewing.status === 'cancelled' ||
+      resizeRef.current ||
+      target?.closest('[data-resize-handle="true"]')
+    ) {
+      e.preventDefault();
+      return;
+    }
+    dragSelectRef.current = null;
+    setDragSelect(null);
     e.dataTransfer.setData('text/plain', viewing.id);
     e.dataTransfer.effectAllowed = 'move';
     setDraggingId(viewing.id);
@@ -143,6 +221,137 @@ export function CalendarGrid({
     }
     onMoveViewing(id, date, time);
   }
+
+  function handleResizePointerDown(e: React.PointerEvent<HTMLDivElement>, viewing: ViewingDto) {
+    if (!canEdit || viewing.status === 'cancelled' || e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+
+    const startMins = timeStringToMinutes(viewing.localStartTime);
+    const origDuration = getViewingDurationMinutes(viewing.startsAt, viewing.endsAt);
+    const initial: ActiveResize = {
+      viewing,
+      startClientY: e.clientY,
+      startMins,
+      origDuration,
+      currentDuration: origDuration,
+    };
+    resizeRef.current = initial;
+    setResizing(initial);
+
+    const handleWindowMove = (moveEv: PointerEvent) => {
+      const active = resizeRef.current;
+      if (!active) return;
+      const deltaY = moveEv.clientY - active.startClientY;
+      const deltaMins =
+        Math.round(((deltaY / HOUR_HEIGHT_PX) * 60) / TIME_SNAP_MINUTES) * TIME_SNAP_MINUTES;
+      const maxDuration = Math.min(
+        MAX_VIEWING_DURATION_MINUTES,
+        Math.max(MIN_VIEWING_DURATION_MINUTES, END_MINUTES - active.startMins),
+      );
+      const nextDuration = Math.max(
+        MIN_VIEWING_DURATION_MINUTES,
+        Math.min(maxDuration, active.origDuration + deltaMins),
+      );
+      if (nextDuration !== active.currentDuration) {
+        const updated = { ...active, currentDuration: nextDuration };
+        resizeRef.current = updated;
+        setResizing(updated);
+      }
+    };
+
+    const handleWindowUp = () => {
+      window.removeEventListener('pointermove', handleWindowMove);
+      window.removeEventListener('pointerup', handleWindowUp);
+      window.removeEventListener('pointercancel', handleWindowUp);
+
+      const final = resizeRef.current;
+      resizeRef.current = null;
+      setResizing(null);
+      markSuppressClickBrief();
+
+      if (final && final.currentDuration !== final.origDuration) {
+        onResizeViewing(
+          final.viewing.id,
+          final.viewing.localDate,
+          final.viewing.localStartTime,
+          final.currentDuration,
+        );
+      }
+    };
+
+    window.addEventListener('pointermove', handleWindowMove);
+    window.addEventListener('pointerup', handleWindowUp);
+    window.addEventListener('pointercancel', handleWindowUp);
+  }
+
+  function clientYToSnappedMinutes(date: string, clientY: number, floorMode = false): number {
+    const colEl = dayColRefs.current[date];
+    if (!colEl) return START_MINUTES;
+    const rect = colEl.getBoundingClientRect();
+    const relY = Math.max(0, Math.min(rect.height, clientY - rect.top));
+    const rawMins = START_MINUTES + (relY / HOUR_HEIGHT_PX) * 60;
+    const snapped = floorMode
+      ? Math.floor(rawMins / TIME_SNAP_MINUTES) * TIME_SNAP_MINUTES
+      : Math.round(rawMins / TIME_SNAP_MINUTES) * TIME_SNAP_MINUTES;
+    return Math.max(START_MINUTES, Math.min(END_MINUTES, snapped));
+  }
+
+  function handleEmptySlotPointerDown(e: React.PointerEvent<HTMLButtonElement>, date: string) {
+    if (!canEdit || e.button !== 0 || draggingId || resizeRef.current) return;
+
+    const anchorMins = Math.min(
+      END_MINUTES - MIN_VIEWING_DURATION_MINUTES,
+      clientYToSnappedMinutes(date, e.clientY, true),
+    );
+    const initial: ActiveDragSelect = {
+      date,
+      startClientY: e.clientY,
+      anchorMins,
+      currentMins: anchorMins + 30,
+      didDrag: false,
+    };
+    dragSelectRef.current = initial;
+    setDragSelect(initial);
+
+    const handleWindowMove = (moveEv: PointerEvent) => {
+      const active = dragSelectRef.current;
+      if (!active) return;
+      const movedEnough = active.didDrag || Math.abs(moveEv.clientY - active.startClientY) >= 8;
+      if (!movedEnough) return;
+
+      const hoveredMins = clientYToSnappedMinutes(active.date, moveEv.clientY, false);
+      const updated: ActiveDragSelect = {
+        ...active,
+        currentMins: hoveredMins,
+        didDrag: true,
+      };
+      dragSelectRef.current = updated;
+      setDragSelect(updated);
+    };
+
+    const handleWindowUp = () => {
+      window.removeEventListener('pointermove', handleWindowMove);
+      window.removeEventListener('pointerup', handleWindowUp);
+      window.removeEventListener('pointercancel', handleWindowUp);
+
+      const final = dragSelectRef.current;
+      dragSelectRef.current = null;
+      setDragSelect(null);
+
+      if (final?.didDrag) {
+        markSuppressClickBrief();
+        const range = computeSelectionRange(final);
+        onSlotClick(final.date, minutesToTimeString(range.startMins), range.durationMins);
+      }
+    };
+
+    window.addEventListener('pointermove', handleWindowMove);
+    window.addEventListener('pointerup', handleWindowUp);
+    window.addEventListener('pointercancel', handleWindowUp);
+  }
+
+  const activeRangePreview = dragSelect?.didDrag ? computeSelectionRange(dragSelect) : null;
 
   return (
     <div className="hidden md:flex flex-col flex-1 min-w-0 h-full bg-white overflow-hidden select-none">
@@ -212,11 +421,43 @@ export function CalendarGrid({
         })}
       </div>
 
-      {/* Drag Hint Banner while actively dragging */}
-      {draggingId && (
+      {/* Live Drag Hint Banner (Move / Resize / Range Select) */}
+      {(draggingId || resizing || (dragSelect?.didDrag && activeRangePreview)) && (
         <div className="shrink-0 bg-[#103F35] text-[#9BE9CA] px-4 py-1.5 text-[11px] font-medium flex items-center justify-center gap-2 animate-fade-in">
-          <GripVertical className="w-3.5 h-3.5 text-[#16C784]" />
-          Drop onto any 30-minute slot to reschedule (checked atomically against double bookings)
+          {resizing ? (
+            <>
+              <MoveVertical className="w-3.5 h-3.5 text-[#16C784]" />
+              <span>
+                Release to set{' '}
+                <strong className="text-white">
+                  {resizing.viewing.localStartTime} –{' '}
+                  {minutesToTimeString(resizing.startMins + resizing.currentDuration)}{' '}
+                  {resizing.viewing.offsetName}
+                </strong>{' '}
+                ({formatDurationLabel(resizing.currentDuration)})
+              </span>
+            </>
+          ) : dragSelect?.didDrag && activeRangePreview ? (
+            <>
+              <MoveVertical className="w-3.5 h-3.5 text-[#16C784]" />
+              <span>
+                Release to book{' '}
+                <strong className="text-white">
+                  {minutesToTimeString(activeRangePreview.startMins)} –{' '}
+                  {minutesToTimeString(activeRangePreview.endMins)} {nowInfo.offsetName}
+                </strong>{' '}
+                ({formatDurationLabel(activeRangePreview.durationMins)})
+              </span>
+            </>
+          ) : (
+            <>
+              <GripVertical className="w-3.5 h-3.5 text-[#16C784]" />
+              <span>
+                Drop onto any 30-minute slot to reschedule (checked atomically against double
+                bookings)
+              </span>
+            </>
+          )}
         </div>
       )}
 
@@ -257,16 +498,21 @@ export function CalendarGrid({
         {columns.map((day) => {
           const positioned = lanedByDate.get(day.date) ?? [];
           const isTodayCol = day.date === nowInfo.date;
+          const showSelectionGhost =
+            dragSelect?.didDrag && dragSelect.date === day.date && activeRangePreview;
 
           return (
             <div
               key={day.date}
+              ref={(el) => {
+                dayColRefs.current[day.date] = el;
+              }}
               className={`relative border-r last:border-r-0 border-[#E7F3ED] ${
                 isTodayCol ? 'bg-[#EFFAF4]/25' : ''
               }`}
               style={{ height: `${TOTAL_HOURS * HOUR_HEIGHT_PX}px` }}
             >
-              {/* Hourly Lines + Click/Drop 30-Min Targets */}
+              {/* Hourly Lines + Click/Drag-Select/Drop Targets */}
               {HOURS.map((hour, idx) => {
                 const slotTop = `${String(hour).padStart(2, '0')}:00`;
                 const slotHalf = `${String(hour).padStart(2, '0')}:30`;
@@ -286,7 +532,11 @@ export function CalendarGrid({
                       <>
                         <button
                           type="button"
-                          onClick={() => onSlotClick(day.date, slotTop)}
+                          onPointerDown={(e) => handleEmptySlotPointerDown(e, day.date)}
+                          onClick={() => {
+                            if (suppressClickRef.current) return;
+                            onSlotClick(day.date, slotTop, 30);
+                          }}
                           onDragOver={(e) => handleSlotDragOver(e, day.date, slotTop)}
                           onDragLeave={() => {
                             if (isTopDrop) setDropTarget(null);
@@ -318,7 +568,11 @@ export function CalendarGrid({
 
                         <button
                           type="button"
-                          onClick={() => onSlotClick(day.date, slotHalf)}
+                          onPointerDown={(e) => handleEmptySlotPointerDown(e, day.date)}
+                          onClick={() => {
+                            if (suppressClickRef.current) return;
+                            onSlotClick(day.date, slotHalf, 30);
+                          }}
                           onDragOver={(e) => handleSlotDragOver(e, day.date, slotHalf)}
                           onDragLeave={() => {
                             if (isHalfDrop) setDropTarget(null);
@@ -353,6 +607,32 @@ export function CalendarGrid({
                 );
               })}
 
+              {/* Drag-to-Select Live Time Range Ghost */}
+              {showSelectionGhost && activeRangePreview && (
+                <div
+                  className="pointer-events-none absolute inset-x-1 z-30 rounded-xl border-2 border-[#16C784] bg-[#16C784]/20 px-2.5 py-1.5 shadow-md"
+                  style={{
+                    top: `${((activeRangePreview.startMins - START_MINUTES) / 60) * HOUR_HEIGHT_PX + 1}px`,
+                    height: `${Math.max(24, (activeRangePreview.durationMins / 60) * HOUR_HEIGHT_PX - 2)}px`,
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-1 font-mono-tabular text-[10px] font-bold text-[#103F35]">
+                    <span>
+                      {minutesToTimeString(activeRangePreview.startMins)} –{' '}
+                      {minutesToTimeString(activeRangePreview.endMins)}
+                    </span>
+                    <span className="rounded-full bg-[#103F35] text-[#9BE9CA] px-1.5 py-0.5 text-[9px]">
+                      {formatDurationLabel(activeRangePreview.durationMins)}
+                    </span>
+                  </div>
+                  {activeRangePreview.durationMins >= 45 && (
+                    <p className="text-[11px] font-semibold text-[#103F35] mt-0.5 truncate">
+                      New Viewing Slot
+                    </p>
+                  )}
+                </div>
+              )}
+
               {/* Live Current-Time Line on Today's Column */}
               {showNowLine && isTodayCol && (
                 <div
@@ -367,10 +647,17 @@ export function CalendarGrid({
               {/* Viewing Event Cards */}
               {positioned.map(({ item: v, lane, totalLanes }) => {
                 const startMins = timeStringToMinutes(v.localStartTime);
-                const endMins = timeStringToMinutes(v.localEndTime);
-                const durationMins = Math.max(30, endMins - startMins);
+                const actualDurationMins = getViewingDurationMinutes(v.startsAt, v.endsAt);
+                const isResizingThis = resizing?.viewing.id === v.id;
+                const displayDurationMins = isResizingThis
+                  ? resizing.currentDuration
+                  : actualDurationMins;
+                const displayEndTime = isResizingThis
+                  ? minutesToTimeString(startMins + displayDurationMins)
+                  : v.localEndTime;
+
                 const topPx = Math.max(0, ((startMins - START_MINUTES) / 60) * HOUR_HEIGHT_PX);
-                const heightPx = Math.max(32, (durationMins / 60) * HOUR_HEIGHT_PX - 3);
+                const heightPx = Math.max(24, (displayDurationMins / 60) * HOUR_HEIGHT_PX - 3);
                 const widthPct = 100 / totalLanes;
                 const leftPct = lane * widthPct;
 
@@ -382,25 +669,39 @@ export function CalendarGrid({
                 const draggable = canEdit && v.status !== 'cancelled';
 
                 return (
-                  <button
+                  <div
                     key={v.id}
-                    type="button"
-                    draggable={draggable}
+                    role="button"
+                    tabIndex={0}
+                    draggable={draggable && !isResizingThis}
                     onDragStart={(e) => handleDragStart(e, v)}
                     onDragEnd={handleDragEnd}
-                    onClick={() => onSelectViewing(v)}
+                    onClick={() => {
+                      if (suppressClickRef.current) return;
+                      onSelectViewing(v);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectViewing(v);
+                      }
+                    }}
                     style={{
                       top: `${topPx + 1}px`,
                       height: `${heightPx}px`,
                       left: `calc(${leftPct}% + 3px)`,
                       width: `calc(${widthPct}% - 6px)`,
                     }}
-                    className={`group absolute z-10 rounded-xl border pl-2.5 pr-2 py-1 text-left transition-all overflow-hidden ${tone.surface} ${
+                    className={`group absolute rounded-xl border pl-2.5 pr-1.5 ${
+                      heightPx < 38 ? 'py-0.5' : 'py-1'
+                    } text-left transition-all overflow-hidden ${tone.surface} ${
                       draggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
                     } ${
-                      isSelected
-                        ? 'ring-2 ring-[#103F35] shadow-md z-20'
-                        : 'shadow-[0_1px_2px_rgba(16,63,53,0.06)] hover:-translate-y-[1px] hover:shadow-sm'
+                      isResizingThis
+                        ? 'z-30 ring-2 ring-[#16C784] shadow-lg'
+                        : isSelected
+                          ? 'ring-2 ring-[#103F35] shadow-md z-20'
+                          : 'z-10 shadow-[0_1px_2px_rgba(16,63,53,0.06)] hover:-translate-y-[1px] hover:shadow-sm'
                     } ${isLiveFlash ? 'animate-sse-glow z-30 border-[#16C784]' : ''} ${
                       isDragging || isMoving ? 'opacity-50 scale-[0.98]' : ''
                     }`}
@@ -412,13 +713,22 @@ export function CalendarGrid({
 
                     <div className="flex items-center justify-between gap-1 leading-none">
                       <span
-                        className={`font-mono-tabular text-[10px] font-bold truncate ${tone.timeText}`}
+                        className={`font-mono-tabular text-[10px] font-bold whitespace-nowrap truncate ${tone.timeText}`}
                       >
-                        {v.localStartTime}
-                        {mode === 'day' ? ` – ${v.localEndTime} ${v.offsetName}` : ''}
+                        {v.localStartTime}–{displayEndTime}
+                        {mode === 'day' ? ` ${v.offsetName}` : ''}
                       </span>
 
                       <div className="flex items-center gap-1 shrink-0">
+                        {(displayDurationMins !== 30 || isResizingThis) && (
+                          <span
+                            className={`rounded-full px-1.5 py-[1px] font-mono-tabular text-[9px] font-bold ${
+                              isResizingThis ? 'bg-[#103F35] text-[#9BE9CA]' : tone.badge
+                            }`}
+                          >
+                            {formatDurationLabel(displayDurationMins)}
+                          </span>
+                        )}
                         {isLiveFlash && (
                           <span className="inline-flex items-center gap-0.5 rounded-full bg-[#16C784] text-[#103F35] px-1.5 py-0.5 text-[9px] font-bold">
                             <Radio className="w-2.5 h-2.5" /> Live
@@ -431,13 +741,13 @@ export function CalendarGrid({
                             {v.status}
                           </span>
                         )}
-                        {draggable && (
+                        {draggable && mode === 'day' && (
                           <GripVertical className="w-3 h-3 opacity-0 group-hover:opacity-55 transition-opacity" />
                         )}
                       </div>
                     </div>
 
-                    <p className="text-[11.5px] font-semibold leading-snug truncate mt-0.5">
+                    <p className="text-[11px] font-semibold leading-tight truncate mt-0.5">
                       {v.propertyTitle}
                     </p>
 
@@ -451,7 +761,27 @@ export function CalendarGrid({
                         </span>
                       </div>
                     )}
-                  </button>
+
+                    {/* Bottom Edge Drag-to-Resize Handle */}
+                    {draggable && (
+                      <div
+                        data-resize-handle="true"
+                        draggable={false}
+                        title="Drag bottom edge to expand or shorten duration"
+                        onPointerDown={(e) => handleResizePointerDown(e, v)}
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute inset-x-0 bottom-0 h-2.5 flex items-center justify-center cursor-ns-resize touch-none group/resize z-20"
+                      >
+                        <span
+                          className={`h-1 w-7 rounded-full transition-colors ${
+                            isResizingThis
+                              ? 'bg-[#16C784]'
+                              : 'bg-[#103F35]/0 group-hover:bg-[#103F35]/25 group-hover/resize:bg-[#16C784]'
+                          }`}
+                        />
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

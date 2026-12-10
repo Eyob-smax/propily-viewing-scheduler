@@ -246,30 +246,49 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
 
   const liveState = useLiveViewings(true, handleLiveEvent);
 
-  async function handleMoveViewing(viewingId: string, localDate: string, localStartTime: string) {
+  async function handleMoveViewing(
+    viewingId: string,
+    localDate: string,
+    localStartTime: string,
+    durationMinutes?: number,
+  ) {
     setMovingViewingId(viewingId);
     try {
+      const payload: Record<string, unknown> = { localDate, localStartTime };
+      if (durationMinutes !== undefined) {
+        payload.durationMinutes = durationMinutes;
+      }
+
       const res = await apiFetch<{ viewing: ViewingDto; travelWarning: string | null }>(
         `/api/viewings/${viewingId}`,
         {
           method: 'PATCH',
-          body: JSON.stringify({ localDate, localStartTime }),
+          body: JSON.stringify(payload),
         },
       );
       await loadViewings();
       flashViewingCard(res.viewing.id);
       setAuditRefreshTick((t) => t + 1);
       if (res.travelWarning) {
-        pushToast({ kind: 'warning', text: `Moved — ${res.travelWarning}` }, 5200);
+        pushToast(
+          {
+            kind: 'warning',
+            text: `${durationMinutes !== undefined ? 'Updated' : 'Moved'} — ${res.travelWarning}`,
+          },
+          5200,
+        );
       } else {
         pushToast({
           kind: 'success',
-          text: `Moved to ${res.viewing.localDate} at ${res.viewing.localStartTime} ${res.viewing.offsetName}`,
+          text:
+            durationMinutes !== undefined
+              ? `Updated slot to ${res.viewing.localStartTime} – ${res.viewing.localEndTime} ${res.viewing.offsetName}`
+              : `Moved to ${res.viewing.localDate} at ${res.viewing.localStartTime} ${res.viewing.offsetName}`,
         });
       }
     } catch (err) {
       const msg =
-        err instanceof ApiClientError ? err.message : 'Slot conflict — could not move viewing.';
+        err instanceof ApiClientError ? err.message : 'Slot conflict — could not update viewing.';
       pushToast({ kind: 'error', text: msg }, 4800);
     } finally {
       setMovingViewingId(null);
@@ -431,15 +450,17 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
                   highlightedViewingIds={highlightedViewingIds}
                   movingViewingId={movingViewingId}
                   onSelectDate={setSelectedDate}
-                  onSlotClick={(localDate, localStartTime) =>
+                  onSlotClick={(localDate, localStartTime, durationMinutes) =>
                     setBookDraft({
                       propertyId: propertyFilter !== 'all' ? propertyFilter : properties[0]?.id,
                       localDate,
                       localStartTime,
+                      durationMinutes,
                     })
                   }
                   onSelectViewing={setActiveViewing}
                   onMoveViewing={(id, d, t) => void handleMoveViewing(id, d, t)}
+                  onResizeViewing={(id, d, t, dur) => void handleMoveViewing(id, d, t, dur)}
                 />
 
                 <MobileAgenda

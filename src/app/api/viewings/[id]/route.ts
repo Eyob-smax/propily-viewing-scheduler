@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { requireSession } from '@/lib/auth';
 import { isPgErrorCode, withRls } from '@/lib/db';
 import { isValidUuid, jsonError, jsonOk, parseJsonBody } from '@/lib/http';
-import { evaluateManualSlotTravelWarning, VIEWING_DURATION_MINUTES } from '@/lib/suggestions';
+import { evaluateManualSlotTravelWarning } from '@/lib/suggestions';
 import { addMinutesUtc, InvalidLocalTimeError, localWallTimeToUtc } from '@/lib/timezone';
 import { fetchViewingById } from '@/lib/viewings';
 
@@ -20,6 +20,11 @@ const UpdateViewingSchema = z.object({
     .string()
     .regex(/^\d{2}:\d{2}$/)
     .optional(),
+  localEndTime: z
+    .string()
+    .regex(/^\d{2}:\d{2}$/)
+    .optional(),
+  durationMinutes: z.number().int().min(15).max(240).optional(),
 });
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -63,39 +68,14 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return jsonError(403, 'FORBIDDEN', 'Agents cannot reassign viewings to another agent.');
   }
 
-  let newStartsAt: Date | null = null;
-  let newEndsAt: Date | null = null;
-
-  try {
-    if (body.localDate && body.localStartTime) {
-      newStartsAt = localWallTimeToUtc(
-        body.localDate,
-        body.localStartTime,
-        auth.session.agencyTimezone,
-      );
-      newEndsAt = addMinutesUtc(newStartsAt, VIEWING_DURATION_MINUTES);
-    } else if (body.startsAt) {
-      newStartsAt = new Date(body.startsAt);
-      newEndsAt = body.endsAt
-        ? new Date(body.endsAt)
-        : addMinutesUtc(newStartsAt, VIEWING_DURATION_MINUTES);
-    }
-  } catch (err) {
-    if (err instanceof InvalidLocalTimeError) {
-      return jsonError(400, 'INVALID_LOCAL_TIME', err.message);
-    }
-    throw err;
-  }
-
-  if (newStartsAt && newEndsAt) {
-    if (
-      Number.isNaN(newStartsAt.getTime()) ||
-      Number.isNaN(newEndsAt.getTime()) ||
-      newEndsAt <= newStartsAt
-    ) {
-      return jsonError(400, 'INVALID_SLOT', 'Viewing end time must be after start time.');
-    }
-  }
+  const hasTimeChangeRequested = Boolean(
+    body.startsAt ||
+    body.endsAt ||
+    body.localDate ||
+    body.localStartTime ||
+    body.localEndTime ||
+    body.durationMinutes !== undefined,
+  );
 
   try {
     const updated = await withRls(auth.session, async (client) => {
@@ -115,13 +95,75 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         }
       }
 
-      const finalStartsAt = newStartsAt ?? new Date(existing.startsAt);
-      const finalEndsAt = newEndsAt ?? new Date(existing.endsAt);
+      const existingDurationMinutes = Math.max(
+        15,
+        Math.min(
+          240,
+          Math.round(
+            (new Date(existing.endsAt).getTime() - new Date(existing.startsAt).getTime()) / 60_000,
+          ),
+        ),
+      );
+
+      let finalStartsAt = new Date(existing.startsAt);
+      let finalEndsAt = new Date(existing.endsAt);
+
+      if (hasTimeChangeRequested) {
+        if (body.startsAt) {
+          finalStartsAt = new Date(body.startsAt);
+          if (body.endsAt) {
+            finalEndsAt = new Date(body.endsAt);
+          } else if (body.durationMinutes !== undefined) {
+            finalEndsAt = addMinutesUtc(finalStartsAt, body.durationMinutes);
+          } else {
+            finalEndsAt = addMinutesUtc(finalStartsAt, existingDurationMinutes);
+          }
+        } else {
+          const targetDate = body.localDate ?? existing.localDate;
+          const targetStartTime = body.localStartTime ?? existing.localStartTime;
+          if (body.localDate || body.localStartTime) {
+            finalStartsAt = localWallTimeToUtc(
+              targetDate,
+              targetStartTime,
+              auth.session.agencyTimezone,
+            );
+          }
+
+          if (body.durationMinutes !== undefined) {
+            finalEndsAt = addMinutesUtc(finalStartsAt, body.durationMinutes);
+          } else if (body.localEndTime) {
+            finalEndsAt = localWallTimeToUtc(
+              targetDate,
+              body.localEndTime,
+              auth.session.agencyTimezone,
+            );
+          } else if (body.endsAt) {
+            finalEndsAt = new Date(body.endsAt);
+          } else {
+            finalEndsAt = addMinutesUtc(finalStartsAt, existingDurationMinutes);
+          }
+        }
+
+        const durationMins = (finalEndsAt.getTime() - finalStartsAt.getTime()) / 60_000;
+        if (
+          Number.isNaN(finalStartsAt.getTime()) ||
+          Number.isNaN(finalEndsAt.getTime()) ||
+          finalEndsAt <= finalStartsAt ||
+          durationMins < 15 ||
+          durationMins > 240
+        ) {
+          return {
+            kind: 'invalid_slot' as const,
+            message: 'Viewing duration must be between 15 minutes and 4 hours.',
+          };
+        }
+      }
+
       const finalStatus = body.status ?? existing.status;
       const finalNotes = body.notes ?? existing.notes;
 
       let travelWarning: string | null = null;
-      if (finalStatus !== 'cancelled' && (newStartsAt || body.agentId)) {
+      if (finalStatus !== 'cancelled' && (hasTimeChangeRequested || body.agentId)) {
         const dayStart = addMinutesUtc(finalStartsAt, -12 * 60);
         const dayEnd = addMinutesUtc(finalEndsAt, 12 * 60);
         const nearbyRes = await client.query<{
@@ -197,14 +239,20 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     if (updated.kind === 'agent_not_found') {
       return jsonError(404, 'NOT_FOUND', 'Target agent not found.');
     }
+    if (updated.kind === 'invalid_slot') {
+      return jsonError(400, 'INVALID_SLOT', updated.message);
+    }
 
     return jsonOk({ viewing: updated.viewing, travelWarning: updated.travelWarning });
   } catch (err) {
+    if (err instanceof InvalidLocalTimeError) {
+      return jsonError(400, 'INVALID_LOCAL_TIME', err.message);
+    }
     if (isPgErrorCode(err, '23P01') || isPgErrorCode(err, '40P01') || isPgErrorCode(err, '40001')) {
       return jsonError(
         409,
         'SLOT_CONFLICT',
-        'Moving to this slot conflicts with an existing viewing for this property or agent.',
+        'This time slot conflicts with an existing viewing for this property or agent.',
       );
     }
     if (isPgErrorCode(err, '42501')) {

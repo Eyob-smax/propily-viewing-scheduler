@@ -2,6 +2,10 @@ import { DateTime } from 'luxon';
 
 export const CALENDAR_START_HOUR = 8;
 export const CALENDAR_END_HOUR = 19;
+export const MIN_VIEWING_DURATION_MINUTES = 15;
+export const MAX_VIEWING_DURATION_MINUTES = 240;
+export const TIME_SNAP_MINUTES = 15;
+export const VIEWING_DURATION_PRESETS = [15, 30, 45, 60, 90, 120] as const;
 
 export interface WeekDayInfo {
   date: string;
@@ -182,6 +186,69 @@ export function getDateOffsetName(localDate: string, zone = 'Europe/London'): st
 export function timeStringToMinutes(hhmm: string): number {
   const [hStr, mStr] = hhmm.split(':');
   return Number(hStr ?? 0) * 60 + Number(mStr ?? 0);
+}
+
+export function minutesToTimeString(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const hours = Math.floor(clamped / 60);
+  const minutes = clamped % 60;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
+export function getViewingDurationMinutes(startsAt: string, endsAt: string): number {
+  const startMs = new Date(startsAt).getTime();
+  const endMs = new Date(endsAt).getTime();
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
+    return 30;
+  }
+  const diff = Math.round((endMs - startMs) / 60_000);
+  return Math.max(MIN_VIEWING_DURATION_MINUTES, diff);
+}
+
+export function formatDurationLabel(minutes: number): string {
+  const safe = Math.max(MIN_VIEWING_DURATION_MINUTES, Math.round(minutes));
+  const hours = Math.floor(safe / 60);
+  const mins = safe % 60;
+  if (hours === 0) return `${mins}m`;
+  if (mins === 0) return `${hours}h`;
+  return `${hours}h ${mins}m`;
+}
+
+export function buildEndTimeOptions(
+  startTime: string,
+): Array<{ time: string; durationMinutes: number; label: string }> {
+  const startMins = timeStringToMinutes(startTime);
+  const maxDayMins = CALENDAR_END_HOUR * 60;
+  const maxAllowedDuration = Math.min(
+    MAX_VIEWING_DURATION_MINUTES,
+    Math.max(MIN_VIEWING_DURATION_MINUTES, maxDayMins - startMins),
+  );
+
+  const options: Array<{ time: string; durationMinutes: number; label: string }> = [];
+  for (
+    let dur = MIN_VIEWING_DURATION_MINUTES;
+    dur <= maxAllowedDuration;
+    dur += TIME_SNAP_MINUTES
+  ) {
+    const endMins = startMins + dur;
+    if (endMins > maxDayMins && dur > MIN_VIEWING_DURATION_MINUTES) break;
+    const endTime = minutesToTimeString(endMins);
+    options.push({
+      time: endTime,
+      durationMinutes: dur,
+      label: `${endTime} (${formatDurationLabel(dur)})`,
+    });
+  }
+  return options;
+}
+
+export function buildStartTimeOptions(currentStartTime?: string): string[] {
+  if (!currentStartTime || BOOKABLE_TIME_OPTIONS.includes(currentStartTime)) {
+    return [...BOOKABLE_TIME_OPTIONS];
+  }
+  return [...BOOKABLE_TIME_OPTIONS, currentStartTime].sort(
+    (a, b) => timeStringToMinutes(a) - timeStringToMinutes(b),
+  );
 }
 
 /**

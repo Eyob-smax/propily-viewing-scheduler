@@ -11,7 +11,14 @@ import {
   Link2,
   X,
 } from 'lucide-react';
-import { BOOKABLE_TIME_OPTIONS } from '@/lib/calendar-dates';
+import { DurationExpandControl } from '@/components/DurationExpandControl';
+import {
+  buildStartTimeOptions,
+  CALENDAR_END_HOUR,
+  formatDurationLabel,
+  getDateOffsetName,
+  timeStringToMinutes,
+} from '@/lib/calendar-dates';
 import {
   ApiClientError,
   apiFetch,
@@ -26,6 +33,7 @@ export interface BookViewingDraft {
   agentId?: string;
   localDate: string;
   localStartTime: string;
+  durationMinutes?: number;
 }
 
 interface BookViewingModalProps {
@@ -58,9 +66,8 @@ export function BookViewingModal({
     user.role === 'agent' ? user.userId : (draft.agentId ?? agents[0]?.id ?? ''),
   );
   const [localDate, setLocalDate] = useState(draft.localDate);
-  const [localStartTime, setLocalStartTime] = useState(
-    BOOKABLE_TIME_OPTIONS.includes(draft.localStartTime) ? draft.localStartTime : '10:00',
-  );
+  const [localStartTime, setLocalStartTime] = useState(draft.localStartTime || '10:00');
+  const [durationMinutes, setDurationMinutes] = useState(draft.durationMinutes ?? 30);
   const [status, setStatus] = useState<'pending' | 'confirmed'>('pending');
   const [applicantName, setApplicantName] = useState('');
   const [applicantEmail, setApplicantEmail] = useState('');
@@ -71,6 +78,17 @@ export function BookViewingModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<CreateViewingResponse | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const startTimeOptions = buildStartTimeOptions(localStartTime);
+  const offsetName = getDateOffsetName(localDate, user.agencyTimezone);
+
+  function handleStartTimeChange(nextStart: string) {
+    setLocalStartTime(nextStart);
+    const maxAllowed = Math.max(15, CALENDAR_END_HOUR * 60 - timeStringToMinutes(nextStart));
+    if (durationMinutes > maxAllowed) {
+      setDurationMinutes(maxAllowed);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -85,6 +103,7 @@ export function BookViewingModal({
           agentId: user.role === 'agent' ? user.userId : agentId,
           localDate,
           localStartTime,
+          durationMinutes,
           status,
           applicantName: applicantName.trim(),
           applicantEmail: applicantEmail.trim(),
@@ -139,7 +158,7 @@ export function BookViewingModal({
                 {result ? 'Viewing Booked' : 'Book a Viewing'}
               </h2>
               <p className="text-[11px] text-[#4A625B]">
-                30-minute UK slot · Atomic double-booking protection
+                {formatDurationLabel(durationMinutes)} UK slot · Atomic double-booking protection
               </p>
             </div>
           </div>
@@ -327,15 +346,15 @@ export function BookViewingModal({
                     htmlFor="book-time"
                     className="block text-xs font-semibold text-[#103F35] mb-1.5"
                   >
-                    Start Time (30m)
+                    Start Time
                   </label>
                   <select
                     id="book-time"
                     value={localStartTime}
-                    onChange={(e) => setLocalStartTime(e.target.value)}
+                    onChange={(e) => handleStartTimeChange(e.target.value)}
                     className="w-full rounded-xl border border-[#D6EDE3] bg-[#EFFAF4]/35 focus:bg-white focus:border-[#103F35] px-3 py-2.5 text-sm font-mono-tabular text-[#103F35] outline-none"
                   >
-                    {BOOKABLE_TIME_OPTIONS.map((t) => (
+                    {startTimeOptions.map((t) => (
                       <option key={t} value={t}>
                         {t}
                       </option>
@@ -343,6 +362,14 @@ export function BookViewingModal({
                   </select>
                 </div>
               </div>
+
+              <DurationExpandControl
+                startTime={localStartTime}
+                durationMinutes={durationMinutes}
+                onChangeDuration={setDurationMinutes}
+                offsetName={offsetName}
+                disabled={submitting}
+              />
 
               <div className="pt-2 border-t border-[#E7F3ED] space-y-3">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[#4A625B]">
