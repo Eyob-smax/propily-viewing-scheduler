@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Map as MapIcon, Menu } from 'lucide-react';
+import { PropilyLogo } from '@/components/PropilyLogo';
 import type { WorkspaceTab } from '@/components/Sidebar';
 import type { LiveConnectionState } from '@/hooks/useLiveViewings';
 import {
@@ -69,8 +70,8 @@ export function WorkspaceTopbar({
 
   return (
     <header className="h-14 shrink-0 bg-white border-b border-[#D6EDE3] px-3 sm:px-5 flex items-center justify-between gap-3 z-20">
-      {/* Left: Mobile Menu + Calendar Nav + Heading */}
-      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+      {/* Left: Mobile Menu + Compact Logo + Calendar Nav + Heading */}
+      <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
         <button
           type="button"
           onClick={onOpenMobileMenu}
@@ -79,6 +80,10 @@ export function WorkspaceTopbar({
         >
           <Menu className="w-4 h-4" />
         </button>
+
+        <span className="lg:hidden shrink-0">
+          <PropilyLogo variant="dark" size="sm" showWordmark={false} />
+        </span>
 
         {activeTab === 'calendar' && (
           <div className="flex items-center gap-1.5">

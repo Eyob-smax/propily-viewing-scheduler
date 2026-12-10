@@ -2,7 +2,10 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Propily — Viewing Scheduler',
+  title: {
+    default: 'Propily — Viewing Scheduler',
+    template: '%s · Propily',
+  },
   description:
     'Multi-tenant UK property viewing scheduler with Postgres RLS, atomic slot locks, live calendar sync, and route-aware smart suggestions.',
 };

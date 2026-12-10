@@ -1,11 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="8" fill="#103F35" />
-  <path
-    d="M10.5 24.5V10.75C10.5 8.955 11.955 7.5 13.75 7.5H17C20.038 7.5 22.5 9.962 22.5 13C22.5 16.038 20.038 18.5 17 18.5H13.75"
-    stroke="#16C784"
-    stroke-width="2.9"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
-  <circle cx="16.75" cy="13" r="2.1" fill="#9BE9CA" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 360" fill="none">
+  <defs>
+    <linearGradient id="propily-tab-ribbon" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop stop-color="#FFFFFF" />
+      <stop offset="0.35" stop-color="#B6F5DD" />
+      <stop offset="0.7" stop-color="#16C784" />
+      <stop offset="1" stop-color="#00A96C" />
+    </linearGradient>
+    <linearGradient id="propily-tab-stem" x1="0%" y1="100%" x2="65%" y2="0%">
+      <stop stop-color="#FFFFFF" />
+      <stop offset="0.65" stop-color="#FFFFFF" />
+      <stop offset="1" stop-color="#9BE9CA" />
+    </linearGradient>
+    <radialGradient id="propily-tab-dot">
+      <stop stop-color="#9BE9CA" />
+      <stop offset="1" stop-color="#16C784" />
+    </radialGradient>
+    <clipPath id="propily-tab-clip">
+      <path
+        d="M6 278V119C6 56 56 6 120 6C182 6 233 56 233 118C233 179 184 221 123 221C106 221 91 218 79 212V230C79 261 57 283 27 283H13Q6 283 6 278Z M164 117A44 44 0 1 0 76 117A44 44 0 1 0 164 117Z M290 199A33 33 0 1 0 224 199A33 33 0 1 0 290 199Z"
+        clip-rule="evenodd"
+      />
+    </clipPath>
+  </defs>
+  <rect width="360" height="360" rx="84" fill="#103F35" />
+  <g transform="translate(32 35)">
+    <g clip-path="url(#propily-tab-clip)">
+      <rect width="295" height="290" fill="url(#propily-tab-ribbon)" />
+      <path
+        fill="url(#propily-tab-stem)"
+        d="M0 290V85Q5 16 80 0Q132 14 153 59Q168 97 125 134Q102 147 79 145V245Q66 285 0 290Z"
+      />
+      <path fill="#9BE9CA" opacity="0.45" d="M79 145Q147 181 230 115Q229 221 123 221Q96 221 79 212Z" />
+      <circle cx="257" cy="199" r="38" fill="url(#propily-tab-dot)" />
+    </g>
+  </g>
 </svg>
