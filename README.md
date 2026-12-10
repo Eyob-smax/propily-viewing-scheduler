@@ -14,6 +14,14 @@ Open **[http://localhost:3000](http://localhost:3000)**. Migrations and syntheti
 
 ---
 
+## Video Walkthrough & Live Guided Tour
+
+- **52-Second HD Walkthrough Video:** [`docs/propily-walkthrough.mp4`](docs/propily-walkthrough.mp4) (`1280×720`, 30 fps H.264) — captures the full end-to-end hands-free tour across `/login` credential autofill, automatic sign-in, live UK diary, drag-to-move & drag-to-expand durations, 3-mode London Route Map (`Light · Streets · Satellite`), Smart Route Suggestions, booking drawer, Viewing Inspector & Applicant Magic Pass, Split Portfolio Map, Immutable Audit Log, and role switching.
+- **Interactive In-App Walkthrough:** Click **Walk me through** at the top of `/login` or the workspace top bar to watch the live app guide itself across every screen hands-free (with Pause, Prev/Next, and instant `Skip` / `Esc`).
+- **5-Minute Live Demo Script:** See [`docs/DEMO_RUNBOOK.md`](docs/DEMO_RUNBOOK.md) for the presenter checklist covering all 8 features and 6 judge attacks.
+
+---
+
 ## Why Plain PostgreSQL 16 Instead of 12-Container Self-Hosted Supabase?
 
 Supabase _is_ PostgreSQL underneath (paired with GoTrue, PostgREST, Kong, Realtime, Meta, Studio, Storage, etc.). Self-hosting the full Supabase Compose stack requires 12+ containers, heavy image pulls, and slow cold-starts during evaluation.
@@ -75,7 +83,7 @@ flowchart LR
 | **The Double Click**                | Two `EXCLUDE USING gist` constraints prevent overlapping property or agent slots (`WHERE status <> 'cancelled'`), paired with sorted `pg_advisory_xact_lock` so 20 simultaneous requests produce 1 winner (`201`) and 19 `409 Conflict`s.                                                                                                                                     |
 | **Live Multi-Window Calendar**      | Interactive Day & Week views with drag-and-drop rescheduling, **drag-to-expand viewing duration** (`15m`–`4h` on cards, empty-slot range drag, and book/edit sliders), live UK time line, and `/api/events` SSE (backed by Postgres `LISTEN/NOTIFY`) showing an animated sync glow across screens—strictly filtered by `agencyId`, `role`, and `userId`.                      |
 | **Smart Suggestions + Hybrid Maps** | Ranks top 3 slots by agent working hours, 30-min fit, and Haversine road-adjusted travel buffers, paired with interactive London maps (**Light** (Spotter monochrome default), **Streets**, and **Hybrid Satellite** via zero-key Esri layers + automatic 2D non-WebGL fallback) across the Calendar Route View, Smart Suggestions Studio, Portfolio tab, and Applicant Pass. |
-| **Animated Hands-Free Walkthrough** | Click **Walk me through** at the top of `/login` or the workspace header to auto-demo demo-account autofill, sign-in, calendar drag/expand, 3-mode maps, Smart Suggestions, booking, Applicant Pass, Portfolio, and Audit Log without touching the page—instantly pausable or skippable (`Esc`).                                                                              |
+| **Animated Hands-Free Walkthrough** | Click **Walk me through** at the top of `/login` or the workspace header to auto-demo demo-account autofill, sign-in, calendar drag/expand, 3-mode maps, Smart Suggestions, booking, Applicant Pass, Portfolio, and Audit Log without touching the page—instantly pausable or skippable (`Esc`). Recorded in [`docs/propily-walkthrough.mp4`](docs/propily-walkthrough.mp4).  |
 | **The Clock Change (UK DST)**       | All instants stored as `TIMESTAMPTZ` (UTC) and projected via Luxon `Europe/London` (`en-GB`). Tested across `2026-03-29` (23h `GMT→BST`) and `2026-10-25` (25h `BST→GMT`); non-existent `01:30` spring gap returns `400`.                                                                                                                                                     |
 | **The Stolen Link**                 | 32-byte random tokens stored only as SHA-256 hashes; scoped via `SECURITY DEFINER` RPCs to `confirm`, `reschedule`, or `cancel` that single viewing. Tampered (`404`), revoked (`410`), and expired (`410`) links fail safely.                                                                                                                                                |
 | **Small Screen**                    | Thumb-first `375px` mobile agenda with a Next Viewing hero card, travel-gap connectors, 1-tap Call/Maps links, slide-over drawers, and a floating bottom dock.                                                                                                                                                                                                                |

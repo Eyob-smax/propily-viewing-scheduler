@@ -193,7 +193,7 @@ export function DemoWalkthrough({
     setProgressPct(0);
   }, []);
 
-  // Hands-free auto-advance timer with smooth 60fps progress bar
+  // Hands-free auto-advance timer (setInterval avoids headless/background rAF throttling)
   useEffect(() => {
     if (!open || paused) return;
     const step = stepsRef.current[safeIndex];
@@ -202,10 +202,10 @@ export function DemoWalkthrough({
     const totalMs = step.durationMs ?? 4800;
     let elapsedMs = (progressRef.current / 100) * totalMs;
     let lastTs = performance.now();
-    let rafId = 0;
 
-    const tick = (now: number) => {
-      const dt = Math.min(120, Math.max(0, now - lastTs));
+    const timerId = window.setInterval(() => {
+      const now = performance.now();
+      const dt = Math.min(250, Math.max(0, now - lastTs));
       lastTs = now;
       elapsedMs += dt;
 
@@ -219,20 +219,17 @@ export function DemoWalkthrough({
       }
 
       if (elapsedMs >= totalMs) {
+        window.clearInterval(timerId);
         const total = stepsRef.current.length;
         if (safeIndex + 1 >= total) {
           onCloseRef.current('complete');
         } else {
           setStepIndex(safeIndex + 1);
         }
-        return;
       }
+    }, 40);
 
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    return () => window.clearInterval(timerId);
   }, [open, safeIndex, paused]);
 
   // Keyboard navigation (Esc, Left, Right, Space)
@@ -456,7 +453,7 @@ export function DemoWalkthrough({
         {/* Top Auto-Play Progress Track */}
         <div className="h-1 w-full bg-white/10 overflow-hidden">
           <div
-            className="h-full bg-gradient-to-r from-[#9BE9CA] via-[#16C784] to-[#00A96C]"
+            className="h-full bg-gradient-to-r from-[#9BE9CA] via-[#16C784] to-[#00A96C] transition-[width] duration-75 ease-linear"
             style={{ width: `${progressPct}%` }}
           />
         </div>
