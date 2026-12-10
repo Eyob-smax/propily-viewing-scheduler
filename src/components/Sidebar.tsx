@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   Building2,
@@ -48,6 +48,7 @@ interface SidebarProps {
   onSignOut: () => void;
   signingOut: boolean;
   mobileOpen: boolean;
+  tourOpenSwitcher?: boolean;
   onCloseMobile: () => void;
 }
 
@@ -96,9 +97,14 @@ export function Sidebar({
   onSignOut,
   signingOut,
   mobileOpen,
+  tourOpenSwitcher = false,
   onCloseMobile,
 }: SidebarProps) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
+
+  useEffect(() => {
+    setSwitcherOpen(tourOpenSwitcher);
+  }, [tourOpenSwitcher]);
   const roleMeta = ROLE_LABEL[user.role];
 
   const content = (

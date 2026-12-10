@@ -2,7 +2,7 @@
 
 Quick presenter guide for demonstrating **Propily Viewing Scheduler** end-to-end.
 
-- **Pre-recorded 52-second HD walkthrough video:** [`docs/propily-walkthrough.mp4`](propily-walkthrough.mp4)
+- **Pre-recorded full-coverage HD walkthrough video:** [`docs/propily-walkthrough.mp4`](propily-walkthrough.mp4) (`53s`, covering `/login`, all 10 workspace steps including UK DST jump & Role Switcher, and the live `/v/[token]` Applicant Digital Pass)
 - **Interactive in-app tour:** Click **Walk me through** at the top of `/login` or the workspace top bar at any time for a hands-free animated tour (press `Esc` or **Skip** to stop immediately).
 
 ---

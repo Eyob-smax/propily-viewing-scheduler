@@ -43,7 +43,7 @@ interface BoxRect {
 }
 
 const CARD_WIDTH = 368;
-const CARD_ESTIMATED_HEIGHT = 250;
+const CARD_ESTIMATED_HEIGHT = 315;
 const EDGE_MARGIN = 18;
 
 function measureVisibleElement(selector?: string, padding = 10): BoxRect | null {

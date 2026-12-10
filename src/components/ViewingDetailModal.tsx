@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CalendarClock,
@@ -42,6 +42,7 @@ interface ViewingDetailModalProps {
   viewing: ViewingDto;
   agents: AgentDto[];
   cachedMagicLinkUrl?: string;
+  tourForceEdit?: boolean;
   onClose: () => void;
   onUpdated: (viewing: ViewingDto) => void;
   onMagicLinkIssued: (viewingId: string, url: string) => void;
@@ -58,6 +59,7 @@ export function ViewingDetailModal({
   viewing,
   agents,
   cachedMagicLinkUrl,
+  tourForceEdit = false,
   onClose,
   onUpdated,
   onMagicLinkIssued,
@@ -91,6 +93,17 @@ export function ViewingDetailModal({
     setNotes(viewing.notes);
     setEditing(true);
   }
+
+  useEffect(() => {
+    if (tourForceEdit && canEdit && viewing.status !== 'cancelled') {
+      setLocalDate(viewing.localDate);
+      setLocalStartTime(viewing.localStartTime);
+      setDurationMinutes(getViewingDurationMinutes(viewing.startsAt, viewing.endsAt));
+      setAgentId(viewing.agentId);
+      setNotes(viewing.notes);
+      setEditing(true);
+    }
+  }, [tourForceEdit, canEdit, viewing]);
 
   function handleStartTimeChange(nextStart: string) {
     setLocalStartTime(nextStart);

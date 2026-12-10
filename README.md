@@ -16,8 +16,8 @@ Open **[http://localhost:3000](http://localhost:3000)**. Migrations and syntheti
 
 ## Video Walkthrough & Live Guided Tour
 
-- **52-Second HD Walkthrough Video:** [`docs/propily-walkthrough.mp4`](docs/propily-walkthrough.mp4) (`1280×720`, 30 fps H.264) — captures the full end-to-end hands-free tour across `/login` credential autofill, automatic sign-in, live UK diary, drag-to-move & drag-to-expand durations, 3-mode London Route Map (`Light · Streets · Satellite`), Smart Route Suggestions, booking drawer, Viewing Inspector & Applicant Magic Pass, Split Portfolio Map, Immutable Audit Log, and role switching.
-- **Interactive In-App Walkthrough:** Click **Walk me through** at the top of `/login` or the workspace top bar to watch the live app guide itself across every screen hands-free (with Pause, Prev/Next, and instant `Skip` / `Esc`).
+- **Full-Coverage HD Walkthrough Video:** [`docs/propily-walkthrough.mp4`](docs/propily-walkthrough.mp4) (`1280×720`, 30 fps H.264, `53s`) — captures the complete 3-route hands-free tour across `/login` credential autofill & automatic sign-in, live UK diary, drag-to-move & drag-to-expand durations, 3-mode London Route Map (`Light · Streets · Satellite`), Smart Route Suggestions, booking drawer, Viewing Inspector + live Edit duration bar, Split Portfolio Map, Immutable Audit Log, live UK DST jump (`29 Mar · GMT→BST`), Multi-Agency Role Switcher, and the passwordless **Applicant Digital Viewing Pass** (`/v/token`) + live zero-PII Reschedule slot picker.
+- **Interactive In-App Walkthrough:** Click **Walk me through** at the top of `/login`, the workspace top bar, or `/v/[token]` to watch the live app guide itself across every screen hands-free (with Pause, Prev/Next, and instant `Skip` / `Esc`).
 - **5-Minute Live Demo Script:** See [`docs/DEMO_RUNBOOK.md`](docs/DEMO_RUNBOOK.md) for the presenter checklist covering all 8 features and 6 judge attacks.
 
 ---

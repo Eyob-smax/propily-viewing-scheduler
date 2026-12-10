@@ -45,9 +45,11 @@ import {
 } from '@/lib/client-api';
 import type { MapVisualMode } from '@/lib/map-layers';
 import {
+  consumeTourCompleteNotice,
   consumeWorkspaceTourContinuation,
   isTourDismissed,
   markTourDismissed,
+  scheduleMagicPassTourContinuation,
 } from '@/lib/tour-state';
 
 const DailyRouteMapPanel = dynamic(
@@ -113,9 +115,12 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
   const [showTourPrompt, setShowTourPrompt] = useState(false);
   const [pendingAutoTour, setPendingAutoTour] = useState(false);
   const [tourMapMode, setTourMapMode] = useState<MapVisualMode | null>(null);
+  const [tourForceEdit, setTourForceEdit] = useState(false);
+  const [tourOpenSwitcher, setTourOpenSwitcher] = useState(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState(true);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tourSavedDateRef = useRef<string | null>(null);
 
   const pushToast = useCallback((next: ToastMessage, durationMs = 3600) => {
     setToast(next);
@@ -372,17 +377,27 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
     if (consumeWorkspaceTourContinuation()) {
       setPendingAutoTour(true);
       setShowTourPrompt(false);
+    } else if (consumeTourCompleteNotice()) {
+      setShowTourPrompt(false);
+      pushToast(
+        {
+          kind: 'success',
+          text: 'Full walkthrough complete — click "Walk me through" anytime to replay.',
+        },
+        4800,
+      );
     } else if (!isTourDismissed()) {
       setShowTourPrompt(true);
     }
-  }, []);
+  }, [pushToast]);
 
   useEffect(() => {
     if (pendingAutoTour && !loadingCalendar) {
       setPendingAutoTour(false);
+      tourSavedDateRef.current = selectedDate;
       setWalkthroughOpen(true);
     }
-  }, [pendingAutoTour, loadingCalendar]);
+  }, [pendingAutoTour, loadingCalendar, selectedDate]);
 
   function resetTourOverlays() {
     setSmartSuggestOpen(false);
@@ -390,10 +405,13 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
     setActiveViewing(null);
     setShowRouteMap(false);
     setTourMapMode(null);
+    setTourForceEdit(false);
+    setTourOpenSwitcher(false);
     setMobileMenuOpen(false);
   }
 
   function startWorkspaceWalkthrough() {
+    tourSavedDateRef.current = selectedDate;
     setShowTourPrompt(false);
     resetTourOverlays();
     setActiveTab('calendar');
@@ -406,13 +424,25 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
     setShowTourPrompt(false);
     markTourDismissed();
     resetTourOverlays();
+    if (tourSavedDateRef.current) {
+      setSelectedDate(tourSavedDateRef.current);
+      tourSavedDateRef.current = null;
+    }
     setActiveTab('calendar');
+
+    if (reason === 'complete') {
+      const demoMagicToken =
+        user.agencySlug === 'camden-estates'
+          ? 'demo-magic-camden-david-1'
+          : 'demo-magic-kensington-sarah-2';
+      scheduleMagicPassTourContinuation();
+      router.push(`/v/${demoMagicToken}`);
+      return;
+    }
+
     pushToast({
       kind: 'success',
-      text:
-        reason === 'complete'
-          ? 'Walkthrough complete — click "Walk me through" anytime to replay.'
-          : 'Tutorial skipped — click "Walk me through" in the top bar anytime.',
+      text: 'Tutorial skipped — click "Walk me through" in the top bar anytime.',
     });
   }
 
@@ -518,7 +548,7 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
         tip: 'Ranks adjacent viewings by travel buffer · One-click prefill into booking',
         selector: '[data-tour="smart-suggest-modal"]',
         padding: 8,
-        durationMs: 5000,
+        durationMs: 6000,
         pointerMotion: 'pulse',
         pointerAnchor: 'center',
         onEnter: () => {
@@ -557,20 +587,24 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
     if (firstActiveViewing) {
       steps.push({
         id: 'viewing-inspector',
-        badge: 'Applicant Pass & Slot Edit',
-        title: 'Viewing Inspector & Scoped Magic Link',
+        badge: 'Edit Duration & Applicant Pass',
+        title: 'Viewing Inspector, Live Edit & Magic Link',
         description:
-          'Inspect applicant details, edit slot duration or notes, confirm/cancel, or issue a one-way SHA-256 hashed passwordless link letting the applicant confirm, reschedule, or cancel only this viewing.',
-        tip: 'Single-purpose scoped link · Revocable & expiring · Full audit logging',
+          'Inspect applicant details, issue a SHA-256 hashed passwordless pass, or expand Edit Slot to reschedule and drag-adjust viewing duration directly inside the drawer.',
+        tip: 'Watch Edit Slot expand live with the synced Duration & End Time bar',
         selector: '[data-tour="viewing-detail-modal"]',
         padding: 8,
-        durationMs: 5000,
+        durationMs: 5600,
         pointerMotion: 'pulse',
         pointerAnchor: 'center',
         onEnter: () => {
           resetTourOverlays();
           setActiveTab('calendar');
+          setTourForceEdit(false);
           setActiveViewing(firstActiveViewing);
+        },
+        onMidStep: () => {
+          setTourForceEdit(true);
         },
       });
     }
@@ -613,21 +647,49 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
       });
     }
 
+    if (isDesktopViewport) {
+      steps.push({
+        id: 'uk-dst-clock-change',
+        badge: 'UK Clock Change Safety',
+        title: 'UK DST Transition (29 Mar · GMT→BST)',
+        description:
+          'Jumping directly to Sunday 29 March 2026 shows the GMT→BST tag, Viewing BST header badge, and UTC-accurate 10:00 BST viewing—while non-existent 01:30 spring gap slots are rejected cleanly with 400.',
+        tip: 'Europe/London Luxon projection · Tested across 23h spring & 25h autumn days',
+        selector: '[data-tour="sidebar-dst"]',
+        padding: 10,
+        durationMs: 4800,
+        pointerMotion: 'pulse',
+        pointerAnchor: 'center',
+        onEnter: () => {
+          resetTourOverlays();
+          setActiveTab('calendar');
+          setViewMode('week');
+          setSelectedDate('2026-03-29');
+        },
+      });
+    }
+
     steps.push({
       id: 'dst-and-roles',
-      badge: 'UK DST & Role Switching',
-      title: 'Test UK Clock Changes & Switch Agencies',
+      badge: 'Multi-Agency RLS & Roles',
+      title: 'Instant Role & Agency Switching',
       description:
-        'Jump straight to 29 Mar (GMT→BST) or 25 Oct (BST→GMT) in the sidebar, or click your profile at the bottom-left to switch between Kensington & Co and Camden Estates across all 3 roles.',
-      tip: 'Replay anytime via "Walk me through" in the top bar',
+        'Switch between Kensington & Co and Camden Estates across Agency Admin, Agent (own diary), and Landlord (read-only) roles—all isolated by Postgres FORCE RLS. Next, we preview the passwordless Applicant Pass.',
+      tip: 'Next: Live Passwordless Applicant Digital Viewing Pass (/v/token)',
       selector: isDesktopViewport ? '[data-tour="sidebar-switcher"]' : undefined,
       padding: 10,
-      durationMs: 5200,
+      durationMs: 5000,
       pointerMotion: isDesktopViewport ? 'pulse' : 'none',
       pointerAnchor: 'center',
       onEnter: () => {
         resetTourOverlays();
         setActiveTab('calendar');
+        if (tourSavedDateRef.current) {
+          setSelectedDate(tourSavedDateRef.current);
+        }
+        if (isDesktopViewport) {
+          setTourOpenSwitcher(true);
+        }
       },
     });
 
@@ -684,6 +746,7 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
         onSignOut={() => void handleSignOut()}
         signingOut={signingOut}
         mobileOpen={mobileMenuOpen}
+        tourOpenSwitcher={tourOpenSwitcher}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
@@ -954,7 +1017,11 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
           viewing={activeViewing}
           agents={agents}
           cachedMagicLinkUrl={magicLinksByViewingId[activeViewing.id]}
-          onClose={() => setActiveViewing(null)}
+          tourForceEdit={tourForceEdit}
+          onClose={() => {
+            setTourForceEdit(false);
+            setActiveViewing(null);
+          }}
           onUpdated={(updated) => {
             setActiveViewing(updated);
             void loadViewings();
@@ -1017,7 +1084,7 @@ export function SchedulerApp({ initialUser }: SchedulerAppProps) {
         open={walkthroughOpen}
         steps={workspaceTourSteps}
         autoPlayDefault
-        completeLabel="Done · Explore Freely"
+        completeLabel="Preview Applicant Pass"
         onClose={handleCloseWalkthrough}
       />
     </div>

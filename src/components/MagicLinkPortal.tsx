@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
@@ -11,12 +12,14 @@ import {
   Lock,
   MapPin,
   Navigation,
+  PlayCircle,
   ShieldAlert,
   Sun,
   Sunset,
   UserCheck,
   XCircle,
 } from 'lucide-react';
+import { DemoWalkthrough, type WalkthroughStep } from '@/components/DemoWalkthrough';
 import { PropilyLogo } from '@/components/PropilyLogo';
 import {
   formatHumanDate,
@@ -30,6 +33,11 @@ import {
   type MagicSlotDto,
   type MagicViewingDto,
 } from '@/lib/client-api';
+import {
+  consumeMagicPassTourContinuation,
+  markTourDismissed,
+  scheduleTourCompleteNotice,
+} from '@/lib/tour-state';
 
 const PropertyPinMap = dynamic(() => import('./PropertyPinMap').then((mod) => mod.PropertyPinMap), {
   ssr: false,
@@ -56,6 +64,7 @@ const STATUS_BADGE: Record<MagicViewingDto['status'], { label: string; style: st
 };
 
 export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
+  const router = useRouter();
   const [viewing, setViewing] = useState<MagicViewingDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [fatalError, setFatalError] = useState<string | null>(null);
@@ -68,6 +77,10 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
   const [slots, setSlots] = useState<MagicSlotDto[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const [returnToDiaryOnEnd, setReturnToDiaryOnEnd] = useState(false);
+  const [pendingMagicTour, setPendingMagicTour] = useState(false);
 
   const loadViewing = useCallback(async () => {
     setLoading(true);
@@ -92,6 +105,74 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
   useEffect(() => {
     void loadViewing();
   }, [loadViewing]);
+
+  useEffect(() => {
+    if (consumeMagicPassTourContinuation()) {
+      setReturnToDiaryOnEnd(true);
+      setPendingMagicTour(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (pendingMagicTour && !loading && viewing) {
+      setPendingMagicTour(false);
+      setWalkthroughOpen(true);
+    }
+  }, [pendingMagicTour, loading, viewing]);
+
+  const magicTourSteps = useMemo<WalkthroughStep[]>(
+    () => [
+      {
+        id: 'magic-pass-overview',
+        badge: 'Passwordless Applicant Pass',
+        title: 'Scoped Digital Viewing Pass (/v/token)',
+        description:
+          'Applicants receive a passwordless pass with live London property map, UK GMT/BST appointment time, and 1-tap Confirm, Reschedule, or Cancel—stored only as a SHA-256 hash scoped to this single viewing.',
+        tip: 'Tampered links return 404 · Revoked or expired tokens return 410',
+        selector: '[data-tour="magic-pass-card"]',
+        padding: 10,
+        durationMs: 4600,
+        pointerMotion: 'pulse',
+        pointerAnchor: 'center',
+        onEnter: () => {
+          setRescheduleOpen(false);
+          setConfirmCancelOpen(false);
+        },
+      },
+      {
+        id: 'magic-pass-reschedule',
+        badge: 'Live Self-Service Reschedule',
+        title: 'Zero-PII Live Slot Picker & Instant Sync',
+        description:
+          'Opening Reschedule fetches live available UK morning & afternoon slots via SECURITY DEFINER RPC without exposing any other bookings—and confirming or moving updates every staff diary live without refresh.',
+        tip: returnToDiaryOnEnd
+          ? 'Finishing returns automatically to your live staff diary'
+          : 'Zero passwords · Atomic Postgres GiST conflict protection',
+        selector: '[data-tour="magic-pass-actions"]',
+        padding: 10,
+        durationMs: 5000,
+        pointerMotion: 'pulse',
+        pointerAnchor: 'bottom',
+        onEnter: () => {
+          setConfirmCancelOpen(false);
+          setRescheduleOpen(true);
+        },
+      },
+    ],
+    [returnToDiaryOnEnd],
+  );
+
+  function handleCloseMagicTour(reason: 'skip' | 'complete') {
+    setWalkthroughOpen(false);
+    setRescheduleOpen(false);
+    markTourDismissed();
+    if (returnToDiaryOnEnd) {
+      if (reason === 'complete') {
+        scheduleTourCompleteNotice();
+      }
+      router.push('/');
+    }
+  }
 
   const loadSlots = useCallback(
     async (dateStr: string) => {
@@ -209,12 +290,29 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
     <div className="min-h-screen bg-[#EFFAF4] text-[#103F35] flex flex-col items-center justify-center px-4 py-8">
       <div className="w-full max-w-[500px] space-y-4">
         {/* Top Minimal Brand Row */}
-        <div className="flex items-center justify-between px-1">
+        <div className="flex items-center justify-between gap-2 px-1">
           <PropilyLogo variant="dark" size="sm" subtitle="Viewing Pass" />
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#D6EDE3] px-3 py-1 text-[11px] font-semibold text-[#4A625B] shadow-2xs">
-            <Lock className="w-3 h-3 text-[#0EA56B]" />
-            Scoped &amp; passwordless
-          </span>
+          <div className="flex items-center gap-1.5">
+            {viewing && !fatalError && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnToDiaryOnEnd(false);
+                  setWalkthroughOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-[#103F35] hover:bg-[#0B2E27] text-white px-2.5 py-1 text-[11px] font-semibold shadow-2xs transition-colors cursor-pointer"
+              >
+                <PlayCircle className="w-3 h-3 text-[#16C784]" />
+                <span className="hidden sm:inline">Walk me through</span>
+                <span className="sm:hidden">Tour</span>
+              </button>
+            )}
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#D6EDE3] px-2.5 py-1 text-[11px] font-semibold text-[#4A625B] shadow-2xs">
+              <Lock className="w-3 h-3 text-[#0EA56B]" />
+              <span className="hidden sm:inline">Scoped &amp; passwordless</span>
+              <span className="sm:hidden">Scoped</span>
+            </span>
+          </div>
         </div>
 
         {loading ? (
@@ -235,7 +333,10 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
           </div>
         ) : (
           /* Luxury Digital Viewing Pass Card */
-          <div className="rounded-3xl bg-white border border-[#D6EDE3] overflow-hidden shadow-[0_18px_50px_-22px_rgba(16,63,53,0.22)] animate-pop-in">
+          <div
+            data-tour="magic-pass-card"
+            className="rounded-3xl bg-white border border-[#D6EDE3] overflow-hidden shadow-[0_18px_50px_-22px_rgba(16,63,53,0.22)] animate-pop-in"
+          >
             {/* Embedded Interactive London Mini-Map Header */}
             <div className="relative">
               <PropertyPinMap
@@ -349,7 +450,7 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
                   This viewing has been cancelled. Contact {viewing.agencyName} to book a new visit.
                 </div>
               ) : (
-                <>
+                <div data-tour="magic-pass-actions" className="space-y-4">
                   {/* Primary Actions */}
                   <div className="flex flex-wrap items-center gap-2">
                     {viewing.status === 'pending' && (
@@ -510,12 +611,20 @@ export function MagicLinkPortal({ token }: MagicLinkPortalProps) {
                       )}
                     </div>
                   )}
-                </>
+                </div>
               )}
             </div>
           </div>
         )}
       </div>
+
+      <DemoWalkthrough
+        open={walkthroughOpen}
+        steps={magicTourSteps}
+        autoPlayDefault
+        completeLabel={returnToDiaryOnEnd ? 'Return to Live Diary' : 'Done'}
+        onClose={handleCloseMagicTour}
+      />
     </div>
   );
 }
